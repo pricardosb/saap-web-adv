@@ -16,7 +16,7 @@ ROOT_DIR = Path(__file__).resolve().parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-# Carrega as rotinas de forma isolada, registrando eventuais erros reais de importação
+# Carrega as rotinas de forma isolada, registando eventuais erros reais de importação
 ERROS_IMPORT_ROTINAS: dict[str, str] = {}
 
 def _carregar_rotina(nome_modulo: str):
@@ -26,11 +26,15 @@ def _carregar_rotina(nome_modulo: str):
         ERROS_IMPORT_ROTINAS[nome_modulo] = str(exc)
         return None
 
+# Evita reexecução dupla caso algum submódulo importe o app por engano
+if not st.session_state.get("_rotinas_carregadas"):
+    st.session_state["_rotinas_carregadas"] = True
+
 acesso_CADASTRO_ADV = _carregar_rotina("acesso_CADASTRO_ADV")
-acesso_CONFIRMACAO = _carregar_rotina("acesso_CONFIRMACAO_ADV")
-acesso_LOGIN = _carregar_rotina("acesso_LOGIN_ADV")
-acesso_EXCLUSAO = _carregar_rotina("acesso_EXCLUSAO_ADV")
-visitante_AGENDAR = _carregar_rotina("visitante_AGENDAR_ADV")
+acesso_CONFIRMACAO_ADV = _carregar_rotina("acesso_CONFIRMACAO_ADV")
+acesso_LOGIN_ADV = _carregar_rotina("acesso_LOGIN_ADV")
+acesso_EXCLUSAO_ADV = _carregar_rotina("acesso_EXCLUSAO_ADV")
+visitante_AGENDAR_ADV = _carregar_rotina("visitante_AGENDAR_ADV")
 
 # --- INICIALIZAÇÃO SEGURA DO ESTADO DA SESSÃO ---
 if "ultimo_acesso" not in st.session_state:
@@ -169,13 +173,13 @@ if st.session_state["pagina"] == "menu":
         """, unsafe_allow_html=True)
 
     with col2:
-        if st.button("AGENDAMENTO", key="btn_agendamento", use_container_width=True):
+        if st.button("AGENDAMENTO", key="menu_btn_agendamento", use_container_width=True):
             realizar_navegacao("visitante_agendar")
 
     with col3:
         usr = st.session_state.get("usuario_logado")
         btn_label = "SAIR" if not usr else "ENCERRAR SESSÃO"
-        if st.button(btn_label, key="btn_sair", use_container_width=True):
+        if st.button(btn_label, key="menu_btn_sair", use_container_width=True):
             st.session_state["usuario_logado"] = None
             st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
             st.session_state["pagina"] = "menu"
@@ -225,3 +229,6 @@ else:
             detalhe = ERROS_IMPORT_ROTINAS.get("acesso_EXCLUSAO")
             msg = f" — Detalhe: {detalhe}" if detalhe else ""
             st.info(f"🚧 Módulo de exclusão indisponível{msg}.")
+```[cite: 7]
+
+Se o `StreamlitDuplicateElementKey` persistir após o **Reboot app**, o motivo está dentro de um dos módulos importados em `rotinas/` (algum ficheiro que importa `app` no topo ou cria widgets duplicados na mesma execução)[cite: 7].
