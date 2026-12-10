@@ -1,6 +1,7 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
 import re
 import hashlib
+from datetime import datetime, timezone
 import streamlit as st
 from supabase import Client
 
@@ -9,15 +10,68 @@ def _apenas_digitos(valor: str) -> str:
     return re.sub(r"\D", "", valor or "")
 
 
+def _validar_cpf(cpf: str) -> bool:
+    digitos = _apenas_digitos(cpf)
+    if len(digitos) != 11 or digitos == digitos[0] * 11:
+        return False
+
+    soma1 = sum(int(digitos[i]) * (10 - i) for i in range(9))
+    d1 = (soma1 * 10) % 11
+    d1 = 0 if d1 == 10 else d1
+
+    soma2 = sum(int(digitos[i]) * (11 - i) for i in range(10))
+    d2 = (soma2 * 10) % 11
+    d2 = 0 if d2 == 10 else d2
+
+    return digitos[-2:] == f"{d1}{d2}"
+
+
 def _hash_senha(senha: str) -> str:
     return hashlib.sha256(senha.encode("utf-8")).hexdigest()
+
+
+def _obter_texto_lgpd(supabase_client: Client | None = None) -> str:
+    # 1. Tenta buscar de módulo auxiliar do projeto
+    try:
+        from rotinas import lgpd_TEXTO
+        if hasattr(lgpd_TEXTO, "obter_texto_lgpd"):
+            texto = lgpd_TEXTO.obter_texto_lgpd(supabase_client)
+            if texto:
+                return texto
+        if hasattr(lgpd_TEXTO, "TEXTO_LGPD") and lgpd_TEXTO.TEXTO_LGPD:
+            return lgpd_TEXTO.TEXTO_LGPD
+    except Exception:
+        pass
+
+    # 2. Tenta buscar no Supabase (ajuste tabela/chave se necessário)
+    if supabase_client is not None:
+        try:
+            resp = (
+                supabase_client.table("config_textos")
+                .select("conteudo")
+                .eq("chave", "lgpd_cadastro_adv")
+                .limit(1)
+                .execute()
+            )
+            if resp.data and resp.data[0].get("conteudo"):
+                return resp.data[0]["conteudo"]
+        except Exception:
+            pass
+
+    # 3. Fallback caso o módulo ou tabela ainda não exista
+    return (
+        "Termo de Ciência e Consentimento — Lei Geral de Proteção de Dados "
+        "(Lei nº 13.709/2018): os dados coletados serão utilizados exclusivamente "
+        "para validação de cadastro, controle de acesso e agendamento institucional."
+    )
 
 
 def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     st.subheader("Cadastro de Acesso — Advocacia")
     st.caption("Preencha os dados profissionais para solicitar acesso ao SAAP - WEB.")
 
-    unidade = st.session_state.get("unidade_selecionada", "CPFS")
+    unidade_padrao = st.session_state.get("unidade_selecionada", "CPFS")
+    texto_lgpd = _obter_texto_lgpd(supabase_client)
 
     with st.form("form_cadastro_adv", clear_on_submit=False):
         col1, col2 = st.columns(2)
@@ -33,14 +87,25 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
                 ],
                 index=0,
             )
-            cpf = st.text_input("CPF *")
+            cpf = st.text_input("CPF *", placeholder="Apenas números ou 000.000.000-00")
+
         with col2:
-            email = st.text_input("E-mail profissional *")
-            telefone = st.text_input("Telefone / WhatsApp *")
-            senha = st.text_input("Senha *", type="password")
+            email = st.text_input("E-mail profissional *", placeholder="advogado@escritorio.com.br")
+            telefone = st.text_input("Telefone / WhatsApp *", placeholder="(75) 99999-9999")
+            senha = st.text_input("Senha de acesso *", type="password", help="Mínimo de 8 caracteres.")
             confirmar_senha = st.text_input("Confirmar senha *", type="password")
 
-        lgpd_ok = st.checkbox("Declaro veracidade das informações e ciência da LGPD.")
+        unidade = st.text_input("Unidade prisional", value=unidade_padrao, disabled=True)
+
+        # Caixa fechada por padrão; abre ao clicar na seta para baixo
+        with st.expander("LGPD — Lei nº 13.709/2018 (clique para ler)", expanded=False):
+            st.markdown(texto_lgpd)
+
+        # Aceite dos termos logo após a caixa e antes do botão de envio
+        lgpd_ok = st.checkbox(
+            "Li, compreendi e aceito os termos da Lei nº 13.709/2018 (LGPD)."
+        )
+
         enviado = st.form_submit_button("Solicitar cadastro", use_container_width=True)
 
     if not enviado:
@@ -53,7 +118,11 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     email_limpo = email.strip().lower()
 
     if not nome_limpo or not oab_num_limpo or len(cpf_limpo) != 11 or "@" not in email_limpo:
-        st.warning("⚠️ Verifique nome, OAB, CPF (11 dígitos) e e-mail.")
+        st.warning("⚠️ Verifique nome completo, número da OAB, CPF (11 dígitos) e e-mail.")
+        return
+
+    if not _validar_cpf(cpf_limpo):
+        st.warning("⚠️ CPF inválido. Confira os dígitos informados.")
         return
 
     if len(telefone_limpo) < 10:
@@ -61,15 +130,15 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         return
 
     if len(senha) < 8 or senha != confirmar_senha:
-        st.warning("⚠️ A senha deve ter ao menos 8 caracteres e coincidir com a confirmação.")
+        st.warning("⚠️ A senha deve ter pelo menos 8 caracteres e coincidir com a confirmação.")
         return
 
     if not lgpd_ok:
-        st.warning("⚠️ Confirme a declaração da LGPD para continuar.")
+        st.warning("⚠️ É obrigatório aceitar os termos da LGPD (Lei nº 13.709/2018) para concluir o cadastro.")
         return
 
     if supabase_client is None:
-        st.error("❌ Cliente do Supabase indisponível.")
+        st.error("❌ Cliente do Supabase indisponível. Verifique `st.secrets`.")
         return
 
     oab_formatada = f"OAB/{oab_uf} {oab_num_limpo}"
@@ -86,10 +155,12 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         "perfil": "ADVOGADO",
         "ativo": False,
         "status": "PENDENTE_CONFIRMACAO",
+        "lgpd_aceite": True,
+        "lgpd_aceite_em": datetime.now(timezone.utc).isoformat(),
     }
 
     try:
         supabase_client.table("advogados_acesso").insert(payload).execute()
-        st.success("✅ Cadastro enviado. Prossiga para **Confirmar Cadastro**.")
+        st.success("✅ Cadastro enviado com sucesso. Prossiga para **Confirmar Cadastro**.")
     except Exception as exc:
         st.error(f"❌ Falha ao salvar no Supabase: {exc}")
