@@ -20,7 +20,7 @@ try:
     from rotinas import (
         acesso_CADASTRO_ADV,
         acesso_CONFIRMACAO,
-        acesso_LOGIN,
+        acesso_LOGIN_ADV,
         acesso_EXCLUSAO,
         visitante_AGENDAR
     )
@@ -216,5 +216,3 @@ else:
             st.info("🚧 Módulo de agendamento em carregamento.")
 
 # Adicione apenas isto ao final de acesso_CADASTRO_ADV_5.py (se quiser só remover o AttributeError):
-def render_cadastrar_acesso(supabase_client=None):
-    st.warning("Substitua este arquivo pelo módulo real de cadastro de advogado.")
