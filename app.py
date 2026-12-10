@@ -3,6 +3,7 @@ import sys
 import time
 import json
 import base64
+import importlib
 from pathlib import Path
 import streamlit as st
 from supabase import create_client, Client
@@ -15,22 +16,29 @@ ROOT_DIR = Path(__file__).resolve().parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-# Importa apenas as rotinas necessárias para este portal
-try:
-    from rotinas import (
-        acesso_CADASTRO_ADV,
-        acesso_CONFIRMACAO,
-        acesso_LOGIN,
-        acesso_EXCLUSAO,
-        visitante_AGENDAR
-    )
-except ImportError:
-    pass
+# Carrega as rotinas de forma isolada, registrando eventuais erros reais de importação
+ERROS_IMPORT_ROTINAS: dict[str, str] = {}
+
+def _carregar_rotina(nome_modulo: str):
+    try:
+        return importlib.import_module(f"rotinas.{nome_modulo}")
+    except Exception as exc:
+        ERROS_IMPORT_ROTINAS[nome_modulo] = str(exc)
+        return None
+
+acesso_CADASTRO_ADV = _carregar_rotina("acesso_CADASTRO_ADV")
+acesso_CONFIRMACAO = _carregar_rotina("acesso_CONFIRMACAO_ADV")
+acesso_LOGIN = _carregar_rotina("acesso_LOGIN_ADV")
+acesso_EXCLUSAO = _carregar_rotina("acesso_EXCLUSAO_ADV")
+visitante_AGENDAR = _carregar_rotina("visitante_AGENDAR_ADV")
 
 # --- INICIALIZAÇÃO SEGURA DO ESTADO DA SESSÃO ---
-if "ultimo_acesso" not in st.session_state: st.session_state["ultimo_acesso"] = time.time()
-if "pagina" not in st.session_state: st.session_state["pagina"] = "menu"
-if "usuario_logado" not in st.session_state: st.session_state["usuario_logado"] = None
+if "ultimo_acesso" not in st.session_state:
+    st.session_state["ultimo_acesso"] = time.time()
+if "pagina" not in st.session_state:
+    st.session_state["pagina"] = "menu"
+if "usuario_logado" not in st.session_state:
+    st.session_state["usuario_logado"] = None
 st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
 
 # --- RECUPERAÇÃO DE SESSÃO VIA TOKEN APÓS RECARREGAMENTO HTML ---
@@ -53,7 +61,7 @@ if "nav" in st.query_params:
 if len(st.query_params) > 0:
     st.query_params.clear()
 
-def obter_supabase() -> Client:
+def obter_supabase() -> Client | None:
     try:
         url = st.secrets["SUPABASE_URL"]
         key = st.secrets["SUPABASE_KEY"]
@@ -62,14 +70,22 @@ def obter_supabase() -> Client:
         st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
         return None
 
-def realizar_navegacao(destino):
+def realizar_navegacao(destino: str) -> None:
     st.session_state["pagina"] = destino
     st.session_state["ultimo_acesso"] = time.time()
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
     st.query_params.clear()
     st.rerun()
 
-BAHIA_FLAG_SVG = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 600'><rect width='900' height='600' fill='%23ffffff'/><rect y='150' width='900' height='150' fill='%23c8102e'/><rect y='450' width='900' height='150' fill='%23c8102e'/><rect width='300' height='300' fill='%23002b7f'/><polygon points='150,60 225,225 75,225' fill='%23ffffff'/></svg>"
+BAHIA_FLAG_SVG = (
+    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 600'>"
+    "<rect width='900' height='600' fill='%23ffffff'/>"
+    "<rect y='150' width='900' height='150' fill='%23c8102e'/>"
+    "<rect y='450' width='900' height='150' fill='%23c8102e'/>"
+    "<rect width='300' height='300' fill='%23002b7f'/>"
+    "<polygon points='150,60 225,225 75,225' fill='%23ffffff'/>"
+    "</svg>"
+)
 
 st.markdown(f"""
 <style>
@@ -136,7 +152,6 @@ if st.session_state["pagina"] == "menu":
         except Exception:
             pass
 
-    # Layout em 3 colunas centrais para os 3 botões principais
     _, col1, col2, col3, _ = st.columns([0.5, 2, 2, 2, 0.5])
 
     with col1:
@@ -173,7 +188,7 @@ if st.session_state["pagina"] == "menu":
 # --- ROTEAMENTO DAS PÁGINAS ---
 else:
     pagina_atual = st.session_state["pagina"]
-    
+
     st.markdown('<div class="btn-voltar-fixo"></div>', unsafe_allow_html=True)
     if st.button("⬅️ VOLTAR AO MENU", key=f"btn_voltar_{pagina_atual}", use_container_width=True):
         realizar_navegacao("menu")
@@ -181,36 +196,32 @@ else:
     st.markdown("<div style='margin-top: 1.5rem;'></div>", unsafe_allow_html=True)
 
     if pagina_atual == "cadastrar_acesso":
-        if 'acesso_CADASTRO_ADV' in globals():
-            acesso_CADASTRO_ADV.render_cadastrar_acesso()
+        fn = getattr(acesso_CADASTRO_ADV, "render_cadastrar_acesso", None)
+        if callable(fn):
+            fn(obter_supabase())
         else:
-            st.info("🚧 Módulo de cadastro em carregamento.")
+            detalhe = ERROS_IMPORT_ROTINAS.get("acesso_CADASTRO_ADV")
+            msg = f" — Detalhe: {detalhe}" if detalhe else ""
+            st.error(f"❌ Rotina `render_cadastrar_acesso` indisponível em `rotinas/acesso_CADASTRO_ADV.py`{msg}.")
 
     elif pagina_atual == "confirmar_acesso":
-        if 'acesso_CONFIRMACAO' in globals():
-            acesso_CONFIRMACAO.render_confirmar_acesso()
+        fn = getattr(acesso_CONFIRMACAO, "render_confirmar_acesso", None)
+        if callable(fn):
+            fn()
         else:
-            st.info("🚧 Módulo de confirmação em carregamento.")
+            detalhe = ERROS_IMPORT_ROTINAS.get("acesso_CONFIRMACAO")
+            msg = f" — Detalhe: {detalhe}" if detalhe else ""
+            st.info(f"🚧 Módulo de confirmação indisponível{msg}.")
 
     elif pagina_atual == "excluir_cadastro":
-        if 'acesso_EXCLUSAO' in globals():
+        fn = getattr(acesso_EXCLUSAO, "render_exclusao_cadastro", None)
+        if callable(fn):
             supabase_client = obter_supabase()
             if supabase_client:
-                acesso_EXCLUSAO.render_exclusao_cadastro(supabase_client)
+                fn(supabase_client)
             else:
                 st.error("❌ Falha na conexão com o Supabase.")
         else:
-            st.info("🚧 Módulo de exclusão em carregamento.")
-
-    elif pagina_atual in ["alterar_cadastro", "esqueci_senha"]:
-        nome_amigavel = pagina_atual.replace("_", " ").title()
-        st.info(f"🚧 Rotina **{nome_amigavel}** em desenvolvimento.")
-
-    elif pagina_atual == "visitante_agendar":
-        if 'visitante_AGENDAR' in globals():
-            try:
-                visitante_AGENDAR.render_agendar_visita()
-            except Exception as e:
-                st.error(f"Erro ao carregar a rotina de agendamento: {e}")
-        else:
-            st.info("🚧 Módulo de agendamento em carregamento.")
+            detalhe = ERROS_IMPORT_ROTINAS.get("acesso_EXCLUSAO")
+            msg = f" — Detalhe: {detalhe}" if detalhe else ""
+            st.info(f"🚧 Módulo de exclusão indisponível{msg}.")
