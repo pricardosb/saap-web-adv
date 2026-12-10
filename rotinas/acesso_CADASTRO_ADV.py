@@ -4,6 +4,7 @@ import hashlib
 import importlib
 from datetime import datetime, timezone
 import streamlit as st
+import streamlit.components.v1 as components
 from supabase import Client
 
 
@@ -76,14 +77,80 @@ def _render_conteudo_lgpd(supabase_client: Client | None = None) -> None:
         "para validação de cadastro, controle de acesso e agendamento institucional."
     )
 
+
+def _ativar_enter_proximo_campo() -> None:
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = window.parent.document;
+            if (doc._enterNextFieldBound) return;
+            doc._enterNextFieldBound = true;
+
+            doc.addEventListener("keydown", function(e) {
+                if (e.key !== "Enter") return;
+                const el = e.target;
+                if (!el || el.tagName !== "INPUT") return;
+                if (el.type === "checkbox" || el.type === "submit" || el.type === "button") return;
+
+                const form = el.closest('[data-testid="stForm"]');
+                if (!form) return;
+
+                e.preventDefault();
+                e.stopPropagation();
+
+                const focusables = Array.from(
+                    form.querySelectorAll('input:not([disabled]):not([type="hidden"]), select:not([disabled])')
+                ).filter(item => item.offsetParent !== null);
+
+                const idx = focusables.indexOf(el);
+                if (idx > -1 && idx + 1 < focusables.length) {
+                    focusables[idx + 1].focus();
+                    if (typeof focusables[idx + 1].select === "function") {
+                        focusables[idx + 1].select();
+                    }
+                }
+            }, true);
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
 def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
+    st.markdown(
+        """
+        <style>
+            [data-testid="stForm"] [data-testid="stVerticalBlock"] {
+                gap: 0.35rem !important;
+            }
+            [data-testid="stForm"] .stTextInput,
+            [data-testid="stForm"] .stSelectbox {
+                margin-bottom: 0.15rem !important;
+            }
+            [data-testid="stForm"] label {
+                margin-bottom: 0.1rem !important;
+                font-size: 0.88rem !important;
+            }
+            [data-testid="stForm"] input {
+                padding-top: 0.32rem !important;
+                padding-bottom: 0.32rem !important;
+                min-height: 2.1rem !important;
+            }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     st.subheader("Cadastro de Acesso — Advocacia")
     st.caption("Preencha os dados profissionais para solicitar acesso ao SAAP - WEB.")
 
-    unidade_padrao = st.session_state.get("unidade_selecionada", "CPFS")
+    unidade = st.session_state.get("unidade_selecionada", "CPFS")
 
     with st.form("form_cadastro_adv", clear_on_submit=False):
-        col1, col2 = st.columns(2)
+        col1, col2 = st.columns(2, gap="small")
         with col1:
             nome_completo = st.text_input("Nome completo *")
             oab_numero = st.text_input("Número da OAB *", placeholder="Ex.: 12345")
@@ -97,25 +164,25 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
                 index=0,
             )
             cpf = st.text_input("CPF *", placeholder="Apenas números ou 000.000.000-00")
+            telefone = st.text_input("Telefone / WhatsApp *", placeholder="(75) 99999-9999")
 
         with col2:
             email = st.text_input("E-mail profissional *", placeholder="advogado@escritorio.com.br")
-            telefone = st.text_input("Telefone / WhatsApp *", placeholder="(75) 99999-9999")
+            confirmar_email = st.text_input("Confirmar e-mail *", placeholder="Repita o e-mail informado")
             senha = st.text_input("Senha de acesso *", type="password", help="Mínimo de 8 caracteres.")
             confirmar_senha = st.text_input("Confirmar senha *", type="password")
 
-        unidade = st.text_input("Unidade prisional", value=unidade_padrao, disabled=True)
-
-        # Caixa fechada por padrão; abre ao clicar na seta para baixo
+        # Caixa fechada por padrão; abre ao clicar na seta para baixo e chama render_politica_privacidade()
         with st.expander("LGPD — Lei nº 13.709/2018 (clique para ler)", expanded=False):
             _render_conteudo_lgpd(supabase_client)
 
-        # Aceite dos termos logo após a caixa e antes do botão de envio
         lgpd_ok = st.checkbox(
             "Li, compreendi e aceito os termos da Lei nº 13.709/2018 (LGPD)."
         )
 
         enviado = st.form_submit_button("Solicitar cadastro", use_container_width=True)
+
+    _ativar_enter_proximo_campo()
 
     if not enviado:
         return
@@ -125,6 +192,7 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     cpf_limpo = _apenas_digitos(cpf)
     telefone_limpo = _apenas_digitos(telefone)
     email_limpo = email.strip().lower()
+    confirmar_email_limpo = confirmar_email.strip().lower()
 
     if not nome_limpo or not oab_num_limpo or len(cpf_limpo) != 11 or "@" not in email_limpo:
         st.warning("⚠️ Verifique nome completo, número da OAB, CPF (11 dígitos) e e-mail.")
@@ -136,6 +204,10 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
 
     if len(telefone_limpo) < 10:
         st.warning("⚠️ Informe um telefone válido com DDD.")
+        return
+
+    if email_limpo != confirmar_email_limpo:
+        st.warning("⚠️ A confirmação de e-mail não confere.")
         return
 
     if len(senha) < 8 or senha != confirmar_senha:
