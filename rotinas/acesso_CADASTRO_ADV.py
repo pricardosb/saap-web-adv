@@ -46,7 +46,13 @@ def _render_conteudo_lgpd(supabase_client: Client | None = None) -> None:
     modulo_lgpd, erro = _carregar_modulo_lgpd()
 
     if modulo_lgpd is not None:
-        for nome_fn in ("render_lgpd", "render", "exibir_lgpd", "mostrar_lgpd"):
+        for nome_fn in (
+            "render_politica_privacidade",
+            "render_lgpd",
+            "render",
+            "exibir_lgpd",
+            "mostrar_lgpd",
+        ):
             fn = getattr(modulo_lgpd, nome_fn, None)
             if callable(fn):
                 try:
@@ -69,7 +75,6 @@ def _render_conteudo_lgpd(supabase_client: Client | None = None) -> None:
         "(Lei nº 13.709/2018): os dados coletados serão utilizados exclusivamente "
         "para validação de cadastro, controle de acesso e agendamento institucional."
     )
-
 
 def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     st.subheader("Cadastro de Acesso — Advocacia")
