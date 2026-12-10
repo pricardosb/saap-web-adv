@@ -7,6 +7,8 @@ from pathlib import Path
 import streamlit as st
 from supabase import create_client, Client
 
+def render_cadastrar_acesso():
+    
 UNIDADE_PADRAO = "CPFS"
 
 st.set_page_config(page_title="SAAP - WEB | Agendamento", layout="wide")
