@@ -16,7 +16,7 @@ ROOT_DIR = Path(__file__).resolve().parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-# Carrega as rotinas de forma isolada, registando eventuais erros reais de importação
+# Carrega as rotinas de forma isolada, registrando eventuais erros reais de importação
 ERROS_IMPORT_ROTINAS: dict[str, str] = {}
 
 def _carregar_rotina(nome_modulo: str):
@@ -26,7 +26,6 @@ def _carregar_rotina(nome_modulo: str):
         ERROS_IMPORT_ROTINAS[nome_modulo] = str(exc)
         return None
 
-# Evita reexecução dupla caso algum submódulo importe o app por engano
 if not st.session_state.get("_rotinas_carregadas"):
     st.session_state["_rotinas_carregadas"] = True
 
@@ -209,16 +208,16 @@ else:
             st.error(f"❌ Rotina `render_cadastrar_acesso` indisponível em `rotinas/acesso_CADASTRO_ADV.py`{msg}.")
 
     elif pagina_atual == "confirmar_acesso":
-        fn = getattr(acesso_CONFIRMACAO, "render_confirmar_acesso", None)
+        fn = getattr(acesso_CONFIRMACAO_ADV, "render_confirmar_acesso", None)
         if callable(fn):
             fn()
         else:
-            detalhe = ERROS_IMPORT_ROTINAS.get("acesso_CONFIRMACAO")
+            detalhe = ERROS_IMPORT_ROTINAS.get("acesso_CONFIRMACAO_ADV")
             msg = f" — Detalhe: {detalhe}" if detalhe else ""
             st.info(f"🚧 Módulo de confirmação indisponível{msg}.")
 
     elif pagina_atual == "excluir_cadastro":
-        fn = getattr(acesso_EXCLUSAO, "render_exclusao_cadastro", None)
+        fn = getattr(acesso_EXCLUSAO_ADV, "render_exclusao_cadastro", None)
         if callable(fn):
             supabase_client = obter_supabase()
             if supabase_client:
@@ -226,9 +225,22 @@ else:
             else:
                 st.error("❌ Falha na conexão com o Supabase.")
         else:
-            detalhe = ERROS_IMPORT_ROTINAS.get("acesso_EXCLUSAO")
+            detalhe = ERROS_IMPORT_ROTINAS.get("acesso_EXCLUSAO_ADV")
             msg = f" — Detalhe: {detalhe}" if detalhe else ""
             st.info(f"🚧 Módulo de exclusão indisponível{msg}.")
-```[cite: 7]
 
-Se o `StreamlitDuplicateElementKey` persistir após o **Reboot app**, o motivo está dentro de um dos módulos importados em `rotinas/` (algum ficheiro que importa `app` no topo ou cria widgets duplicados na mesma execução)[cite: 7].
+    elif pagina_atual in ["alterar_cadastro", "esqueci_senha"]:
+        nome_amigavel = pagina_atual.replace("_", " ").title()
+        st.info(f"🚧 Rotina **{nome_amigavel}** em desenvolvimento.")
+
+    elif pagina_atual == "visitante_agendar":
+        fn = getattr(visitante_AGENDAR_ADV, "render_agendar_visita", None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception as e:
+                st.error(f"Erro ao carregar a rotina de agendamento: {e}")
+        else:
+            detalhe = ERROS_IMPORT_ROTINAS.get("visitante_AGENDAR_ADV")
+            msg = f" — Detalhe: {detalhe}" if detalhe else ""
+            st.info(f"🚧 Módulo de agendamento indisponível{msg}.")
