@@ -1,0 +1,16 @@
+streamlit
+pandas
+numpy
+openpyxl
+python-docx
+xlrd
+odfpy
+google-api-python-client
+google-auth
+pypdf
+supabase
+bcrypt
+psycopg2-binary
+beautifulsoup4
+xlrd>=2.0.1
+openpyxl>=3.0.0
