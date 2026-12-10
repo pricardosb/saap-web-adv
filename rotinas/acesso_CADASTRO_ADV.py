@@ -1,6 +1,7 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
 import re
 import hashlib
+import importlib
 from datetime import datetime, timezone
 import streamlit as st
 from supabase import Client
@@ -30,36 +31,40 @@ def _hash_senha(senha: str) -> str:
     return hashlib.sha256(senha.encode("utf-8")).hexdigest()
 
 
-def _obter_texto_lgpd(supabase_client: Client | None = None) -> str:
-    # 1. Tenta buscar de módulo auxiliar do projeto
-    try:
-        from rotinas import lgpd_TEXTO
-        if hasattr(lgpd_TEXTO, "obter_texto_lgpd"):
-            texto = lgpd_TEXTO.obter_texto_lgpd(supabase_client)
-            if texto:
-                return texto
-        if hasattr(lgpd_TEXTO, "TEXTO_LGPD") and lgpd_TEXTO.TEXTO_LGPD:
-            return lgpd_TEXTO.TEXTO_LGPD
-    except Exception:
-        pass
-
-    # 2. Tenta buscar no Supabase (ajuste tabela/chave se necessário)
-    if supabase_client is not None:
+def _carregar_modulo_lgpd():
+    for candidato in ("rotinas.LGPD", "LGPD"):
         try:
-            resp = (
-                supabase_client.table("config_textos")
-                .select("conteudo")
-                .eq("chave", "lgpd_cadastro_adv")
-                .limit(1)
-                .execute()
-            )
-            if resp.data and resp.data[0].get("conteudo"):
-                return resp.data[0]["conteudo"]
-        except Exception:
-            pass
+            return importlib.import_module(candidato), None
+        except ModuleNotFoundError:
+            continue
+        except Exception as exc:
+            return None, str(exc)
+    return None, "Arquivo LGPD.py não encontrado em rotinas/ nem na raiz."
 
-    # 3. Fallback caso o módulo ou tabela ainda não exista
-    return (
+
+def _render_conteudo_lgpd(supabase_client: Client | None = None) -> None:
+    modulo_lgpd, erro = _carregar_modulo_lgpd()
+
+    if modulo_lgpd is not None:
+        for nome_fn in ("render_lgpd", "render", "exibir_lgpd", "mostrar_lgpd"):
+            fn = getattr(modulo_lgpd, nome_fn, None)
+            if callable(fn):
+                try:
+                    fn(supabase_client)
+                except TypeError:
+                    fn()
+                return
+
+        for nome_var in ("TEXTO_LGPD", "LGPD_TEXTO", "TEXTO"):
+            texto = getattr(modulo_lgpd, nome_var, None)
+            if isinstance(texto, str) and texto.strip():
+                st.markdown(texto)
+                return
+
+    if erro:
+        st.caption(f"Aviso ao carregar LGPD.py: {erro}")
+
+    st.markdown(
         "Termo de Ciência e Consentimento — Lei Geral de Proteção de Dados "
         "(Lei nº 13.709/2018): os dados coletados serão utilizados exclusivamente "
         "para validação de cadastro, controle de acesso e agendamento institucional."
@@ -71,7 +76,6 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     st.caption("Preencha os dados profissionais para solicitar acesso ao SAAP - WEB.")
 
     unidade_padrao = st.session_state.get("unidade_selecionada", "CPFS")
-    texto_lgpd = _obter_texto_lgpd(supabase_client)
 
     with st.form("form_cadastro_adv", clear_on_submit=False):
         col1, col2 = st.columns(2)
@@ -99,7 +103,7 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
 
         # Caixa fechada por padrão; abre ao clicar na seta para baixo
         with st.expander("LGPD — Lei nº 13.709/2018 (clique para ler)", expanded=False):
-            st.markdown(texto_lgpd)
+            _render_conteudo_lgpd(supabase_client)
 
         # Aceite dos termos logo após a caixa e antes do botão de envio
         lgpd_ok = st.checkbox(

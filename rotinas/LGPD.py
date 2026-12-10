@@ -27,5 +27,5 @@ def render_politica_privacidade():
     ### 4. Canal de Atendimento ao Titular (DPO / Encarregado)
     Para dúvidas, solicitações ou exercício dos seus direitos previstos na LGPD, entre em contato através do e-mail oficial de suporte do sistema:
     
-    > 📩 **E-mail de Atendimento:** suporte.saapweb@gmail.com
+    > 📩 **E-mail de Atendimento:** suporte.saap-web@gmail.com
     """)
