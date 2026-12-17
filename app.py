@@ -61,9 +61,10 @@ if "nav" in st.query_params:
     if nav_alvo:
         st.session_state["pagina"] = nav_alvo
 
-for _param in ("tk", "nav"):
-    if _param in st.query_params:
-        del st.query_params[_param]
+# --- DESATIVADO TEMPORARIAMENTE: manter parâmetros visíveis na URL ---
+# for _param in ("tk", "nav"):
+#     if _param in st.query_params:
+#         del st.query_params[_param]
 
 def obter_supabase() -> Client | None:
     try:
