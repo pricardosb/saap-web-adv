@@ -61,8 +61,9 @@ if "nav" in st.query_params:
     if nav_alvo:
         st.session_state["pagina"] = nav_alvo
 
-if len(st.query_params) > 0:
-    st.query_params.clear()
+for _param in ("tk", "nav"):
+    if _param in st.query_params:
+        del st.query_params[_param]
 
 def obter_supabase() -> Client | None:
     try:
@@ -71,6 +72,9 @@ def obter_supabase() -> Client | None:
         return create_client(url, key)
     except KeyError:
         st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
+        return None
+    except Exception as exc:
+        st.error(f"❌ Erro ao ler configurações ou conectar ao Supabase: {exc}")
         return None
 
 def realizar_navegacao(destino: str) -> None:
@@ -196,12 +200,19 @@ else:
     if st.button("⬅️ VOLTAR AO MENU", key=f"btn_voltar_{pagina_atual}", use_container_width=True):
         realizar_navegacao("menu")
 
-    st.markdown("<div style='margin-top: 1.5rem;'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='margin-top: 3.5rem;'></div>", unsafe_allow_html=True)
 
     if pagina_atual == "cadastrar_acesso":
         fn = getattr(acesso_CADASTRO_ADV, "render_cadastrar_acesso", None)
         if callable(fn):
-            fn(obter_supabase())
+            supabase_client = obter_supabase()
+            if supabase_client:
+                try:
+                    fn(supabase_client)
+                except Exception as e:
+                    st.error(f"Erro ao carregar a rotina de cadastro: {e}")
+            else:
+                st.error("❌ Falha na conexão com o Supabase.")
         else:
             detalhe = ERROS_IMPORT_ROTINAS.get("acesso_CADASTRO_ADV")
             msg = f" — Detalhe: {detalhe}" if detalhe else ""

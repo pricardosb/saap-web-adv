@@ -1,8 +1,15 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
 import re
+import html
 import bcrypt
+import secrets
+import smtplib
 import importlib
 from datetime import datetime, timezone
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.utils import formataddr
+from urllib.parse import quote
 import streamlit as st
 import streamlit.components.v1 as components
 from supabase import Client
@@ -13,6 +20,8 @@ UFS_VALIDAS = {
     "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
     "RS", "RO", "RR", "SC", "SP", "SE", "TO",
 }
+
+STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 
 
 def _apenas_digitos(valor: str) -> str:
@@ -81,6 +90,213 @@ def _validar_forca_senha(senha: str) -> bool:
 def _hash_senha(senha: str) -> str:
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(senha.encode("utf-8"), salt).decode("utf-8")
+
+
+def _gerar_token(nbytes: int = 4) -> str:
+    """
+    Gera token hexadecimal criptograficamente seguro.
+    nbytes=4 -> 8 caracteres (mesmo padrão visual de 8 chars do SAAP WEB).
+    Altere para nbytes=8 (16 chars) ou nbytes=16 (32 chars) se quiser maior entropia.
+    """
+    return secrets.token_hex(nbytes)
+
+
+def _obter_config_email():
+    """
+    Lê GMAIL_USER, GMAIL_APP_PASSWORD e APP_URL (opcional) de st.secrets.
+    Retorna (remetente, senha_app, app_url, erro_cfg).
+    """
+    try:
+        remetente = str(st.secrets.get("GMAIL_USER", "")).strip()
+        senha_app_raw = str(st.secrets.get("GMAIL_APP_PASSWORD", "")).strip()
+        senha_app = re.sub(r"\s+", "", senha_app_raw)
+        app_url = str(st.secrets.get("APP_URL", "")).strip().rstrip("/")
+    except Exception as exc:
+        return None, None, "", f"Não foi possível ler `st.secrets`: {exc}"
+
+    if not remetente or not senha_app:
+        return None, None, app_url, (
+            "Credenciais `GMAIL_USER` e/ou `GMAIL_APP_PASSWORD` não configuradas em `st.secrets`."
+        )
+
+    return remetente, senha_app, app_url, ""
+
+
+def _montar_email_confirmacao(
+    remetente: str,
+    destinatario: str,
+    nome: str,
+    oab: str,
+    token: str,
+    app_url: str = "",
+) -> MIMEMultipart:
+    """
+    Monta mensagem MIME (texto simples + HTML escapado) com:
+    - confirmação de que as informações foram salvas;
+    - esclarecimentos sobre a necessidade de copiar o token e acessar o link de ativação;
+    - aviso de que, após confirmado o cadastro ativo, o sistema estará liberado para uso;
+    - caixa do token em fonte monoespaçada com seleção automática (user-select: all);
+    - botão e link direto para a página de ativação quando APP_URL está configurado.
+    """
+    nome_esc = html.escape(nome)
+    oab_esc = html.escape(oab)
+    token_str = str(token)
+    token_esc = html.escape(token_str)
+
+    bloco_botao_html = ""
+    texto_instrucao_html = (
+        "Para ativar seu cadastro, é necessário <strong>copiar o token (código de ativação)</strong> "
+        "abaixo e acessá-lo na tela <strong>Confirmar Cadastro - ATIVAR</strong> do SAAP WEB (Advocacia), "
+        "informando o código copiado."
+    )
+    texto_aviso_html = (
+        "<strong>Importante:</strong> é necessário copiar o token acima e confirmar seu cadastro na "
+        "página de ativação. <strong>Depois de confirmado o cadastro ativo, o sistema estará liberado para uso.</strong>"
+    )
+    bloco_passos_texto = (
+        "1. Copie o token (código de ativação) abaixo:\n"
+        f"{token_str}\n\n"
+        "2. Acesse a tela 'Confirmar Cadastro - ATIVAR' no SAAP WEB (Advocacia) "
+        "e informe o token copiado para ativar seu cadastro.\n\n"
+        "3. Depois de confirmado o cadastro ativo, o sistema estará liberado para uso."
+    )
+
+    if app_url:
+        token_url = quote(token_str, safe="")
+        link_confirmacao = f"{app_url}/?nav=confirmar_acesso&token={token_url}"
+        link_esc = html.escape(link_confirmacao, quote=True)
+        texto_instrucao_html = (
+            "Para ativar seu cadastro, é necessário <strong>copiar o token (código de ativação)</strong> "
+            "abaixo e <strong>clicar no link/botão que direciona diretamente para a página de ativação "
+            "de cadastro</strong>, informando o código copiado para concluir a confirmação."
+        )
+        texto_aviso_html = (
+            "<strong>Importante:</strong> é necessário copiar o token acima e clicar no link que dá "
+            "acesso direto à página de ativação de cadastro. "
+            "<strong>Depois de confirmado o cadastro ativo, o sistema estará liberado para uso.</strong>"
+        )
+        bloco_botao_html = f"""
+            <div style="text-align: center; margin-bottom: 16px;">
+                <a href="{link_esc}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #002B7F; color: #ffffff; text-decoration: none; padding: 12px 24px; font-size: 15px; font-weight: bold; border-radius: 6px;">
+                    Ativar Cadastro Agora
+                </a>
+            </div>
+            <p style="font-size: 13px; color: #555555; text-align: center; word-break: break-all; margin: 0 0 20px 0;">
+                Ou clique/copie o link direto para a página de ativação de cadastro:<br>
+                <a href="{link_esc}" target="_blank" rel="noopener noreferrer" style="color: #002B7F; text-decoration: underline;">{link_esc}</a>
+            </p>
+        """
+        bloco_passos_texto = (
+            "1. Copie o token (código de ativação) abaixo:\n"
+            f"{token_str}\n\n"
+            "2. Clique no link abaixo para ir diretamente à página de ativação de cadastro "
+            "e informe o token copiado:\n"
+            f"{link_confirmacao}\n\n"
+            "3. Depois de confirmado o cadastro ativo, o sistema estará liberado para uso."
+        )
+
+    corpo_texto = (
+        "SAAP WEB - Sistema de Controle de Acesso (Advocacia)\n\n"
+        f"Olá, {nome}!\n\n"
+        f"Suas informações de cadastro (OAB: {oab}) foram salvas com sucesso no sistema.\n"
+        "Para liberar seu acesso, é necessário confirmar seu e-mail e ativar o cadastro.\n\n"
+        "Siga os passos abaixo:\n\n"
+        f"{bloco_passos_texto}\n\n"
+        "Importante: enquanto o cadastro não for confirmado e ativado, o sistema permanecerá bloqueado para uso.\n\n"
+        "Se você não solicitou este cadastro, desconsidere este e-mail."
+    )
+
+    corpo_html = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"></head>
+<body style="font-family: Arial, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px;">
+    <div style="max-width: 600px; background: #ffffff; padding: 30px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); margin: auto;">
+        <h2 style="color: #002B7F; text-align: center; margin-top: 0;">SAAP WEB</h2>
+        <p style="text-align: center; color: #555555; font-size: 14px; margin-top: -5px;">
+            Sistema de Controle de Acesso — Advocacia
+        </p>
+
+        <p style="font-size: 16px; color: #333333;">Olá, <strong>{nome_esc}</strong>!</p>
+        <p style="font-size: 15px; color: #555555;">
+            Suas informações de cadastro foram <strong>salvas com sucesso</strong> no sistema.
+        </p>
+
+        <div style="background-color: #f0f4f8; padding: 10px 15px; border-left: 4px solid #002B7F; margin: 15px 0; font-size: 15px; color: #002B7F; font-weight: bold;">
+            OAB: {oab_esc}
+        </div>
+
+        <p style="font-size: 15px; color: #555555;">
+            {texto_instrucao_html}
+        </p>
+
+        <div style="text-align: center; margin: 22px 0;">
+            <span style="display: inline-block; background: #f0f4f8; border: 2px dashed #002B7F; color: #002B7F; font-family: 'Courier New', Courier, monospace; font-size: 24px; font-weight: bold; padding: 12px 25px; border-radius: 6px; letter-spacing: 2px; -webkit-user-select: all; -moz-user-select: all; user-select: all; cursor: text;">{token_esc}</span>
+            <p style="font-size: 12px; color: #666666; margin: 8px 0 0 0;">
+                Clique ou toque no código acima para selecioná-lo inteiro e copiar (Ctrl+C).
+            </p>
+        </div>
+
+        {bloco_botao_html}
+
+        <div style="background-color: #eef7ee; border-left: 4px solid #2e7d32; padding: 12px 15px; margin: 20px 0; font-size: 14px; color: #1b5e20;">
+            {texto_aviso_html}
+        </div>
+
+        <p style="font-size: 12px; color: #777777; text-align: center; margin-bottom: 0;">
+            Se você não solicitou este cadastro, desconsidere esta mensagem.
+        </p>
+    </div>
+</body>
+</html>"""
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = "SAAP WEB - Confirmação de Cadastro (Advocacia)"
+    msg["From"] = formataddr(("SAAP WEB", remetente))
+    msg["To"] = destinatario
+    msg.attach(MIMEText(corpo_texto, "plain", "utf-8"))
+    msg.attach(MIMEText(corpo_html, "html", "utf-8"))
+    return msg
+
+
+def _enviar_email_confirmacao(destinatario: str, nome: str, oab: str, token: str):
+    """
+    Envia o e-mail de confirmação via SMTP do Gmail (porta 587 / STARTTLS).
+    Retorna (sucesso: bool, detalhe_erro: str).
+    """
+    remetente, senha_app, app_url, erro_cfg = _obter_config_email()
+    if erro_cfg:
+        print(f"[ERRO CONFIG EMAIL] {erro_cfg}")
+        return False, erro_cfg
+
+    if not app_url:
+        print("[AVISO] APP_URL não configurado em st.secrets — e-mail enviado sem botão/link direto.")
+
+    msg = _montar_email_confirmacao(
+        remetente=remetente,
+        destinatario=destinatario,
+        nome=nome,
+        oab=oab,
+        token=token,
+        app_url=app_url,
+    )
+
+    try:
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(remetente, senha_app)
+            server.sendmail(remetente, [destinatario], msg.as_string())
+        return True, ""
+    except smtplib.SMTPAuthenticationError as exc:
+        print(f"[ERRO SMTP AUTH] {exc}")
+        return False, (
+            "Falha de autenticação no servidor de e-mail. Verifique se `GMAIL_APP_PASSWORD` "
+            "é uma Senha de App válida (16 caracteres) com verificação em 2 etapas ativa."
+        )
+    except Exception as exc:
+        print(f"[ERRO SMTP] {exc}")
+        return False, "Falha na comunicação com o servidor de e-mail."
 
 
 def _carregar_modulo_lgpd():
@@ -301,6 +517,9 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         st.error("❌ Cliente do Supabase indisponível. Verifique `st.secrets`.")
         return
 
+    token_ativacao = _gerar_token()
+    token_gravado = token_ativacao
+
     payload = {
         "nome": nome_limpo,
         "oab": oab_padrao,
@@ -308,7 +527,10 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         "email": email_limpo,
         "telefone": telefone_limpo,
         "senha": _hash_senha(senha),
-        "data_reg": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M:%S"),
+        "data_reg": datetime.now(timezone.utc).isoformat(),
+        "lgpd": bool(lgpd_ok),
+        "token": token_ativacao,
+        "status": STATUS_PENDENTE,
     }
 
     try:
@@ -316,10 +538,43 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         num_gerado = None
         if res.data and isinstance(res.data, list) and len(res.data) > 0:
             num_gerado = res.data[0].get("num_reg")
-
-        if num_gerado is not None:
-            st.success(f"✅ Cadastro enviado com sucesso! Número de registro (`num_reg`): **{num_gerado}**.")
-        else:
-            st.success("✅ Cadastro enviado com sucesso.")
+            token_retornado = res.data[0].get("token")
+            if token_retornado:
+                token_gravado = str(token_retornado).strip()
     except Exception as exc:
-        st.error(f"❌ Falha ao salvar no Supabase: {exc}")
+        msg_erro = str(exc)
+        if "23505" in msg_erro or "duplicate key" in msg_erro.lower():
+            st.warning(
+                "⚠️ Já existe um cadastro registrado com um dos dados únicos informados "
+                "(verifique CPF, OAB ou e-mail)."
+            )
+            return
+        print(f"[ERRO SUPABASE INSERT] {exc}")
+        st.error("❌ Falha ao salvar no Supabase. Tente novamente ou contate o administrador.")
+        return
+
+    email_enviado, erro_email = _enviar_email_confirmacao(
+        destinatario=email_limpo,
+        nome=nome_limpo,
+        oab=oab_padrao,
+        token=token_gravado,
+    )
+
+    ref_num = f" (nº **{num_gerado}**)" if num_gerado is not None else ""
+
+    if email_enviado:
+        st.success(
+            f"✅ **As informações foram salvas com sucesso{ref_num}!**\n\n"
+            f"📧 Foi enviado um e-mail para **{email_limpo}** com o **código (token) para ativação de acesso** "
+            "e o link direto para a página de ativação de cadastro.\n\n"
+            "📌 **Próximo passo:** abra seu e-mail (verifique também a caixa de Spam ou Lixo eletrônico), "
+            "**copie o token** e **clique no link** para confirmar seu cadastro. "
+            "**Depois de confirmado o cadastro ativo, o sistema estará liberado para uso.**"
+        )
+    else:
+        st.warning(
+            f"⚠️ **As informações foram salvas com sucesso no banco{ref_num}**, "
+            f"mas **não foi possível enviar o e-mail** com o código de ativação para `{email_limpo}`.\n\n"
+            f"Detalhe: {erro_email}\n\n"
+            "O sistema somente estará liberado para uso depois de confirmado o cadastro ativo."
+        )
