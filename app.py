@@ -162,8 +162,8 @@ if st.session_state["pagina"] == "menu":
         <div class="nav-dropdown">
             <div class="nav-dropbtn">PRIMEIRO ACESSO</div>
             <div class="nav-dropdown-content">
-                <a href="?nav=cadastrar_acesso{token_str}" target="_self">Cadastrar Acesso</a>
-                <a href="?nav=confirmar_acesso{token_str}" target="_self">Confirmar Cadastro</a>
+                <a href="?nav=cadastrar_acesso{token_str}" target="_self">Cadastrar Dados Pessoais</a>
+                <a href="?nav=confirmar_acesso{token_str}" target="_self">Confirmar Cadastro - ATIVAR</a>
                 <a href="?nav=alterar_cadastro{token_str}" target="_self">Alterar Cadastro</a>
                 <a href="?nav=esqueci_senha{token_str}" target="_self">Esqueci a Senha</a>
                 <a href="?nav=excluir_cadastro{token_str}" target="_self">Excluir Cadastro</a>
