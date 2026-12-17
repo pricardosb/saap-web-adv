@@ -59,6 +59,11 @@ def _normalizar_e_validar_oab(oab: str):
     return False, "", "", ""
 
 
+def _validar_email(email: str) -> bool:
+    padrao = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
+    return re.match(padrao, email) is not None
+
+
 def _validar_forca_senha(senha: str) -> bool:
     if len(senha) < 8:
         return False
@@ -67,6 +72,8 @@ def _validar_forca_senha(senha: str) -> bool:
     if not re.search(r"[a-z]", senha):
         return False
     if not re.search(r"\d", senha):
+        return False
+    if not re.search(r"[^A-Za-z0-9\s]", senha):
         return False
     return True
 
@@ -212,9 +219,9 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
                 "Senha de acesso * (Modelo: Adv@2026)",
                 type="password",
                 placeholder="Modelo: Adv@2026",
-                help="Modelo: Adv@2026 — Mínimo de 8 caracteres, contendo letra maiúscula, letra minúscula e número.",
+                help="Modelo: Adv@2026 — Mínimo de 8 caracteres, com letra maiúscula, minúscula, número e caractere especial.",
             )
-            st.caption("Modelo de senha: **Adv@2026** (mín. 8 caracteres, letra maiúscula, minúscula e número)")
+            st.caption("Modelo de senha: **Adv@2026** (mín. 8 caracteres, maiúscula, minúscula, número e caractere especial)")
             confirmar_senha = st.text_input("Confirmar senha *", type="password")
 
         with st.expander("LGPD — Lei nº 13.709/2018 (clique para ler)", expanded=False):
@@ -238,39 +245,59 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     email_limpo = email.strip().lower()
     confirmar_email_limpo = confirmar_email.strip().lower()
 
-    if not nome_limpo or not oab_input.strip() or len(cpf_limpo) != 11 or "@" not in email_limpo:
-        st.warning("⚠️ Verifique nome completo, OAB, CPF (11 dígitos) e e-mail.")
-        return
+    # Coleta TODAS as pendências do formulário
+    erros = []
 
-    if not oab_valida:
-        st.warning("⚠️ OAB inválida. Utilize o modelo com UF e número (ex.: BA12345 ou 12345/BA).")
-        return
+    if not nome_limpo:
+        erros.append("O campo **Nome completo** é obrigatório.")
 
-    if not _validar_cpf(cpf_limpo):
-        st.warning("⚠️ CPF inválido. Confira os dígitos informados.")
-        return
+    if not oab_input.strip():
+        erros.append("O campo **OAB** é obrigatório.")
+    elif not oab_valida:
+        erros.append("A **OAB** é inválida. Utilize o modelo com UF e número (ex.: BA12345 ou 12345/BA).")
 
-    if len(telefone_limpo) < 10:
-        st.warning("⚠️ Informe um telefone válido com DDD.")
-        return
+    if not cpf_limpo:
+        erros.append("O campo **CPF** é obrigatório.")
+    elif len(cpf_limpo) != 11 or not _validar_cpf(cpf_limpo):
+        erros.append("O **CPF** informado é inválido. Confira os 11 dígitos.")
 
-    if email_limpo != confirmar_email_limpo:
-        st.warning("⚠️ A confirmação de e-mail não confere.")
-        return
+    if not telefone_limpo:
+        erros.append("O campo **Telefone / WhatsApp** é obrigatório.")
+    elif len(telefone_limpo) < 10:
+        erros.append("Informe um **Telefone / WhatsApp** válido com DDD.")
 
-    if not _validar_forca_senha(senha):
-        st.warning(
-            "⚠️ A senha não segue o modelo exigido (ex.: Adv@2026): mínimo de 8 caracteres, "
-            "com pelo menos 1 letra maiúscula, 1 letra minúscula e 1 número."
+    if not email_limpo:
+        erros.append("O campo **E-mail profissional** é obrigatório.")
+    elif not _validar_email(email_limpo):
+        erros.append("Informe um **E-mail profissional** válido.")
+
+    if not confirmar_email_limpo:
+        erros.append("O campo **Confirmar e-mail** é obrigatório.")
+    elif email_limpo and email_limpo != confirmar_email_limpo:
+        erros.append("A **confirmação de e-mail** não confere com o e-mail informado.")
+
+    if not senha:
+        erros.append("O campo **Senha de acesso** é obrigatório.")
+    elif not _validar_forca_senha(senha):
+        erros.append(
+            "A **Senha de acesso** não atende ao modelo exigido (ex.: Adv@2026): "
+            "mínimo de 8 caracteres, com pelo menos 1 letra maiúscula, 1 letra minúscula, "
+            "1 número e 1 caractere especial."
         )
-        return
 
-    if senha != confirmar_senha:
-        st.warning("⚠️ A confirmação de senha não confere.")
-        return
+    if not confirmar_senha:
+        erros.append("O campo **Confirmar senha** é obrigatório.")
+    elif senha and senha != confirmar_senha:
+        erros.append("A **confirmação de senha** não confere com a senha informada.")
 
     if not lgpd_ok:
-        st.warning("⚠️ É obrigatório aceitar os termos da LGPD (Lei nº 13.709/2018) para concluir o cadastro.")
+        erros.append("É obrigatório aceitar os termos da **LGPD (Lei nº 13.709/2018)**.")
+
+    if erros:
+        st.warning(
+            "⚠️ **Foram encontradas as seguintes pendências no formulário:**\n\n"
+            + "\n".join(f"- {erro}" for erro in erros)
+        )
         return
 
     if supabase_client is None:
