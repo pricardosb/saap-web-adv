@@ -209,11 +209,12 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
             email = st.text_input("E-mail profissional *", placeholder="advogado@escritorio.com.br")
             confirmar_email = st.text_input("Confirmar e-mail *", placeholder="Repita o e-mail informado")
             senha = st.text_input(
-                "Senha de acesso *",
+                "Senha de acesso * (Modelo: Adv@2026)",
                 type="password",
-                placeholder="Ex.: Saap2026",
-                help="Dica para senha segura: use no mínimo 8 caracteres, combinando letra maiúscula, letra minúscula e número.",
+                placeholder="Modelo: Adv@2026",
+                help="Modelo: Adv@2026 — Mínimo de 8 caracteres, contendo letra maiúscula, letra minúscula e número.",
             )
+            st.caption("Modelo de senha: **Adv@2026** (mín. 8 caracteres, letra maiúscula, minúscula e número)")
             confirmar_senha = st.text_input("Confirmar senha *", type="password")
 
         with st.expander("LGPD — Lei nº 13.709/2018 (clique para ler)", expanded=False):
@@ -259,7 +260,7 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
 
     if not _validar_forca_senha(senha):
         st.warning(
-            "⚠️ A senha não atende aos critérios de segurança: mínimo de 8 caracteres, "
+            "⚠️ A senha não segue o modelo exigido (ex.: Adv@2026): mínimo de 8 caracteres, "
             "com pelo menos 1 letra maiúscula, 1 letra minúscula e 1 número."
         )
         return
