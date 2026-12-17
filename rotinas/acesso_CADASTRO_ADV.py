@@ -23,6 +23,7 @@ UFS_VALIDAS = {
 
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 
+APP_URL_PADRAO = "https://saap-web-advogado.streamlit.app"
 
 def _apenas_digitos(valor: str) -> str:
     return re.sub(r"\D", "", valor or "")
@@ -110,7 +111,7 @@ def _obter_config_email():
         remetente = str(st.secrets.get("GMAIL_USER", "")).strip()
         senha_app_raw = str(st.secrets.get("GMAIL_APP_PASSWORD", "")).strip()
         senha_app = re.sub(r"\s+", "", senha_app_raw)
-        app_url = str(st.secrets.get("APP_URL", "")).strip().rstrip("/")
+        app_url = str(st.secrets.get("APP_URL", "")).strip().rstrip("/") or APP_URL_PADRAO
     except Exception as exc:
         return None, None, "", f"Não foi possível ler `st.secrets`: {exc}"
 
