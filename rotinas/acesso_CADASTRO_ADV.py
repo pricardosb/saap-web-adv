@@ -38,7 +38,7 @@ def _validar_cpf(cpf: str) -> bool:
 def _normalizar_e_validar_oab(oab: str):
     """
     Aceita formatos como: BA12345, BA-12345, 12.345/BA, BA12345S
-    Retorna (valido: bool, oab_padronizada: str, oab_uf: str, oab_numero: str)
+    Retorna (valido: bool, oab_padronizada: str)
     """
     limpa = re.sub(r"[^A-Za-z0-9]", "", str(oab)).upper()
 
@@ -47,16 +47,16 @@ def _normalizar_e_validar_oab(oab: str):
     if m1:
         uf, num, sufixo = m1.groups()
         if uf in UFS_VALIDAS:
-            return True, f"{uf}{num}{sufixo}", uf, f"{num}{sufixo}"
+            return True, f"{uf}{num}{sufixo}"
 
     # Caso 2: UF no final -> ex: 12345BA ou 12345SBA
     m2 = re.match(r"^(\d{1,6})([A-Z]?)([A-Z]{2})$", limpa)
     if m2:
         num, sufixo, uf = m2.groups()
         if uf in UFS_VALIDAS:
-            return True, f"{uf}{num}{sufixo}", uf, f"{num}{sufixo}"
+            return True, f"{uf}{num}{sufixo}"
 
-    return False, "", "", ""
+    return False, ""
 
 
 def _validar_email(email: str) -> bool:
@@ -198,8 +198,6 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     st.subheader("Cadastro de Acesso — Advocacia")
     st.caption("Preencha os dados profissionais para solicitar acesso ao SAAP - WEB.")
 
-    unidade = st.session_state.get("unidade_selecionada", "CPFS")
-
     with st.form("form_cadastro_adv", clear_on_submit=False):
         col1, col2 = st.columns(2, gap="small")
         with col1:
@@ -239,13 +237,12 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         return
 
     nome_limpo = " ".join(nome_completo.strip().split())
-    oab_valida, oab_padrao, oab_uf, oab_num_limpo = _normalizar_e_validar_oab(oab_input)
+    oab_valida, oab_padrao = _normalizar_e_validar_oab(oab_input)
     cpf_limpo = _apenas_digitos(cpf)
     telefone_limpo = _apenas_digitos(telefone)
     email_limpo = email.strip().lower()
     confirmar_email_limpo = confirmar_email.strip().lower()
 
-    # Coleta TODAS as pendências do formulário
     erros = []
 
     if not nome_limpo:
@@ -305,24 +302,24 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         return
 
     payload = {
-        "nome_completo": nome_limpo,
+        "nome": nome_limpo,
         "oab": oab_padrao,
-        "oab_numero": oab_num_limpo,
-        "oab_uf": oab_uf,
         "cpf": cpf_limpo,
         "email": email_limpo,
         "telefone": telefone_limpo,
-        "senha_hash": _hash_senha(senha),
-        "unidade": unidade,
-        "perfil": "ADVOGADO",
-        "ativo": False,
-        "status": "PENDENTE_CONFIRMACAO",
-        "lgpd_aceite": True,
-        "lgpd_aceite_em": datetime.now(timezone.utc).isoformat(),
+        "senha": _hash_senha(senha),
+        "data_reg": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M:%S"),
     }
 
     try:
-        supabase_client.table("advogados_acesso").insert(payload).execute()
-        st.success("✅ Cadastro enviado com sucesso. Prossiga para **Confirmar Cadastro**.")
+        res = supabase_client.table("advogados").insert(payload).execute()
+        num_gerado = None
+        if res.data and isinstance(res.data, list) and len(res.data) > 0:
+            num_gerado = res.data[0].get("num_reg")
+
+        if num_gerado is not None:
+            st.success(f"✅ Cadastro enviado com sucesso! Número de registro (`num_reg`): **{num_gerado}**.")
+        else:
+            st.success("✅ Cadastro enviado com sucesso.")
     except Exception as exc:
         st.error(f"❌ Falha ao salvar no Supabase: {exc}")
