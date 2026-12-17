@@ -1,11 +1,18 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
 import re
-import hashlib
+import bcrypt
 import importlib
 from datetime import datetime, timezone
 import streamlit as st
 import streamlit.components.v1 as components
 from supabase import Client
+
+
+UFS_VALIDAS = {
+    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
+    "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
+    "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+}
 
 
 def _apenas_digitos(valor: str) -> str:
@@ -28,8 +35,45 @@ def _validar_cpf(cpf: str) -> bool:
     return digitos[-2:] == f"{d1}{d2}"
 
 
+def _normalizar_e_validar_oab(oab: str):
+    """
+    Aceita formatos como: BA12345, BA-12345, 12.345/BA, BA12345S
+    Retorna (valido: bool, oab_padronizada: str, oab_uf: str, oab_numero: str)
+    """
+    limpa = re.sub(r"[^A-Za-z0-9]", "", str(oab)).upper()
+
+    # Caso 1: UF no início -> ex: BA12345 ou BA12345S
+    m1 = re.match(r"^([A-Z]{2})(\d{1,6})([A-Z]?)$", limpa)
+    if m1:
+        uf, num, sufixo = m1.groups()
+        if uf in UFS_VALIDAS:
+            return True, f"{uf}{num}{sufixo}", uf, f"{num}{sufixo}"
+
+    # Caso 2: UF no final -> ex: 12345BA ou 12345SBA
+    m2 = re.match(r"^(\d{1,6})([A-Z]?)([A-Z]{2})$", limpa)
+    if m2:
+        num, sufixo, uf = m2.groups()
+        if uf in UFS_VALIDAS:
+            return True, f"{uf}{num}{sufixo}", uf, f"{num}{sufixo}"
+
+    return False, "", "", ""
+
+
+def _validar_forca_senha(senha: str) -> bool:
+    if len(senha) < 8:
+        return False
+    if not re.search(r"[A-Z]", senha):
+        return False
+    if not re.search(r"[a-z]", senha):
+        return False
+    if not re.search(r"\d", senha):
+        return False
+    return True
+
+
 def _hash_senha(senha: str) -> str:
-    return hashlib.sha256(senha.encode("utf-8")).hexdigest()
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(senha.encode("utf-8"), salt).decode("utf-8")
 
 
 def _carregar_modulo_lgpd():
@@ -153,15 +197,10 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         col1, col2 = st.columns(2, gap="small")
         with col1:
             nome_completo = st.text_input("Nome completo *")
-            oab_numero = st.text_input("Número da OAB *", placeholder="Ex.: 12345")
-            oab_uf = st.selectbox(
-                "Seccional (UF) *",
-                options=[
-                    "BA", "AC", "AL", "AP", "AM", "CE", "DF", "ES", "GO", "MA",
-                    "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
-                    "RS", "RO", "RR", "SC", "SP", "SE", "TO",
-                ],
-                index=0,
+            oab_input = st.text_input(
+                "OAB *",
+                placeholder="Ex.: BA12345",
+                help="Informe a UF e o número da OAB (ex.: BA12345 ou 12345/BA).",
             )
             cpf = st.text_input("CPF *", placeholder="Apenas números ou 000.000.000-00")
             telefone = st.text_input("Telefone / WhatsApp *", placeholder="(75) 99999-9999")
@@ -169,10 +208,14 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         with col2:
             email = st.text_input("E-mail profissional *", placeholder="advogado@escritorio.com.br")
             confirmar_email = st.text_input("Confirmar e-mail *", placeholder="Repita o e-mail informado")
-            senha = st.text_input("Senha de acesso *", type="password", help="Mínimo de 8 caracteres.")
+            senha = st.text_input(
+                "Senha de acesso *",
+                type="password",
+                placeholder="Ex.: Saap2026",
+                help="Dica para senha segura: use no mínimo 8 caracteres, combinando letra maiúscula, letra minúscula e número.",
+            )
             confirmar_senha = st.text_input("Confirmar senha *", type="password")
 
-        # Caixa fechada por padrão; abre ao clicar na seta para baixo e chama render_politica_privacidade()
         with st.expander("LGPD — Lei nº 13.709/2018 (clique para ler)", expanded=False):
             _render_conteudo_lgpd(supabase_client)
 
@@ -188,14 +231,18 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         return
 
     nome_limpo = " ".join(nome_completo.strip().split())
-    oab_num_limpo = _apenas_digitos(oab_numero)
+    oab_valida, oab_padrao, oab_uf, oab_num_limpo = _normalizar_e_validar_oab(oab_input)
     cpf_limpo = _apenas_digitos(cpf)
     telefone_limpo = _apenas_digitos(telefone)
     email_limpo = email.strip().lower()
     confirmar_email_limpo = confirmar_email.strip().lower()
 
-    if not nome_limpo or not oab_num_limpo or len(cpf_limpo) != 11 or "@" not in email_limpo:
-        st.warning("⚠️ Verifique nome completo, número da OAB, CPF (11 dígitos) e e-mail.")
+    if not nome_limpo or not oab_input.strip() or len(cpf_limpo) != 11 or "@" not in email_limpo:
+        st.warning("⚠️ Verifique nome completo, OAB, CPF (11 dígitos) e e-mail.")
+        return
+
+    if not oab_valida:
+        st.warning("⚠️ OAB inválida. Utilize o modelo com UF e número (ex.: BA12345 ou 12345/BA).")
         return
 
     if not _validar_cpf(cpf_limpo):
@@ -210,8 +257,15 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         st.warning("⚠️ A confirmação de e-mail não confere.")
         return
 
-    if len(senha) < 8 or senha != confirmar_senha:
-        st.warning("⚠️ A senha deve ter pelo menos 8 caracteres e coincidir com a confirmação.")
+    if not _validar_forca_senha(senha):
+        st.warning(
+            "⚠️ A senha não atende aos critérios de segurança: mínimo de 8 caracteres, "
+            "com pelo menos 1 letra maiúscula, 1 letra minúscula e 1 número."
+        )
+        return
+
+    if senha != confirmar_senha:
+        st.warning("⚠️ A confirmação de senha não confere.")
         return
 
     if not lgpd_ok:
@@ -222,10 +276,9 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         st.error("❌ Cliente do Supabase indisponível. Verifique `st.secrets`.")
         return
 
-    oab_formatada = f"OAB/{oab_uf} {oab_num_limpo}"
     payload = {
         "nome_completo": nome_limpo,
-        "oab": oab_formatada,
+        "oab": oab_padrao,
         "oab_numero": oab_num_limpo,
         "oab_uf": oab_uf,
         "cpf": cpf_limpo,
