@@ -57,6 +57,25 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
         st.session_state["ativacao_concluida"] = False
 
     token_url = str(st.query_params.get("token", "")).strip()
+    email_url = str(
+        st.query_params.get("email") or st.query_params.get("mail") or ""
+    ).strip().lower()
+
+    if token_url and not email_url:
+        supabase_lookup = supabase_client if supabase_client is not None else obter_supabase()
+        if supabase_lookup:
+            try:
+                res_email = (
+                    supabase_lookup.table(TABELA_ADVOGADOS)
+                    .select("email")
+                    .eq("token", token_url)
+                    .limit(1)
+                    .execute()
+                )
+                if res_email.data:
+                    email_url = str(res_email.data[0].get("email") or "").strip().lower()
+            except Exception as exc:
+                print(f"[ERRO BUSCA EMAIL POR TOKEN] {exc}")
 
     if st.session_state["ativacao_concluida"]:
         st.success(
@@ -67,21 +86,23 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
             _voltar_ao_menu()
         return
 
-    if token_url:
-        st.caption("Token recebido pelo link (clique no ícone para copiar):")
-        st.code(token_url, language=None)
-
     with st.form("form_confirmacao"):
-        email_digitado = st.text_input("E-mail Cadastrado *", autocomplete="email")
+        email_digitado = st.text_input(
+            "E-mail Cadastrado *",
+            value=email_url,
+            autocomplete="email",
+            disabled=bool(email_url),
+        )
         token_digitado = st.text_input(
             "Token de Ativação recebido por e-mail *",
             value=token_url,
             autocomplete="off",
+            disabled=bool(token_url),
         )
         senha_digitada = st.text_input(
             "Senha *",
             type="password",
-            placeholder="Digite a sua senha cadastrada",
+            placeholder="Digite sua senha cadastrada",
             help="Digite a sua senha cadastrada no formulário de primeiro acesso para confirmar a ativação.",
             autocomplete="current-password",
         )
@@ -90,8 +111,8 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
     if not btn_confirmar:
         return
 
-    email_alvo = email_digitado.strip().lower()
-    token_alvo = token_digitado.strip()
+    email_alvo = (email_url or email_digitado).strip().lower()
+    token_alvo = (token_url or token_digitado).strip()
 
     if not email_alvo or not token_alvo or not senha_digitada:
         st.error("❌ Preencha o e-mail, o token de ativação e a senha cadastrada.")
@@ -128,12 +149,12 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
             st.warning("⚠️ Este cadastro não está pendente de ativação. Contate o administrador.")
             return
 
-        if not token_salvo or not secrets.compare_digest(token_salvo, token_alvo):
-            st.error("❌ Token inválido ou incorreto.")
-            return
-
         if not _verificar_senha(senha_digitada, senha_hash):
             st.error("❌ Senha incorreta. Digite a sua senha cadastrada.")
+            return
+
+        if not token_salvo or not secrets.compare_digest(token_salvo, token_alvo):
+            st.error("❌ Token inválido ou incorreto.")
             return
 
         atualizacao = (
