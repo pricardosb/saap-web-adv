@@ -20,7 +20,7 @@ def obter_supabase() -> Client | None:
         return None
     except Exception as exc:
         print(f"[ERRO SUPABASE INIT] {exc}")
-        st.error("❌ Falha ao conectar ao Supabase.")
+        st.error(f"❌ Falha ao conectar ao Supabase: {exc}")
         return None
 
 
@@ -61,21 +61,21 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
         st.query_params.get("email") or st.query_params.get("mail") or ""
     ).strip().lower()
 
-    if token_url and not email_url:
-        supabase_lookup = supabase_client if supabase_client is not None else obter_supabase()
-        if supabase_lookup:
-            try:
-                res_email = (
-                    supabase_lookup.table(TABELA_ADVOGADOS)
-                    .select("email")
-                    .eq("token", token_url)
-                    .limit(1)
-                    .execute()
-                )
-                if res_email.data:
-                    email_url = str(res_email.data[0].get("email") or "").strip().lower()
-            except Exception as exc:
-                print(f"[ERRO BUSCA EMAIL POR TOKEN] {exc}")
+    supabase_lookup = supabase_client if supabase_client is not None else obter_supabase()
+
+    if token_url and not email_url and supabase_lookup:
+        try:
+            res_email = (
+                supabase_lookup.table(TABELA_ADVOGADOS)
+                .select("email")
+                .eq("token", token_url)
+                .limit(1)
+                .execute()
+            )
+            if res_email.data:
+                email_url = str(res_email.data[0].get("email") or "").strip().lower()
+        except Exception as exc:
+            print(f"[ERRO BUSCA EMAIL POR TOKEN] {exc}")
 
     if st.session_state["ativacao_concluida"]:
         st.success(
@@ -118,14 +118,14 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
         st.error("❌ Preencha o e-mail, o token de ativação e a senha cadastrada.")
         return
 
-    supabase = supabase_client if supabase_client is not None else obter_supabase()
+    supabase = supabase_lookup if supabase_lookup is not None else obter_supabase()
     if not supabase:
         return
 
     try:
         resposta = (
             supabase.table(TABELA_ADVOGADOS)
-            .select("email, senha, token, status")
+            .select("num_reg, email, senha, token, status")
             .eq("email", email_alvo)
             .limit(1)
             .execute()
@@ -137,6 +137,7 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
             return
 
         usuario = registros[0]
+        num_reg = usuario.get("num_reg")
         status_atual = str(usuario.get("status") or "").strip().upper()
         token_salvo = str(usuario.get("token") or "").strip()
         senha_hash = str(usuario.get("senha") or "").strip()
@@ -157,13 +158,15 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
             st.error("❌ Token inválido ou incorreto.")
             return
 
-        atualizacao = (
-            supabase.table(TABELA_ADVOGADOS)
-            .update({"status": STATUS_ATIVO, "token": ""})
-            .eq("email", email_alvo)
-            .eq("token", token_salvo)
-            .execute()
+        query_update = supabase.table(TABELA_ADVOGADOS).update(
+            {"status": STATUS_ATIVO, "token": ""}
         )
+        if num_reg is not None:
+            query_update = query_update.eq("num_reg", num_reg)
+        else:
+            query_update = query_update.eq("email", email_alvo)
+
+        atualizacao = query_update.execute()
 
         if not atualizacao.data:
             st.warning("⚠️ Não foi possível concluir a ativação. Verifique se o token já foi utilizado.")
@@ -174,4 +177,4 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
 
     except Exception as exc:
         print(f"[ERRO ATIVACAO SUPABASE] {exc}")
-        st.error("❌ Erro ao processar a ativação no Supabase. Tente novamente ou contate o administrador.")
+        st.error(f"❌ Erro ao processar a ativação no Supabase: {exc}")
