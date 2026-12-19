@@ -135,7 +135,15 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             f"- **Data:** {ultimo_agendamento['data_agenda']}\n"
             f"- **Advogado(a):** {ultimo_agendamento['nome_adv']}\n"
             f"- **Interno:** {ultimo_agendamento['nome_interno']}\n"
-            f"- **Pavilhão:** {ultimo_agendamento['pavilhao']}"
+            f"- **Mãe:** {ultimo_agendamento.get('mae', '-')}\n"
+            f"- **Nascimento:** {ultimo_agendamento.get('data_nasc', '-')}\n"
+            f"- **Pavilhão:** {ultimo_agendamento.get('pavilhao', '-')}"
+        )
+        st.info(
+            "📌 **Orientações importantes:**\n\n"
+            "- O acesso aos internos ocorrerá **a partir das 9h**, por **ordem de agendamento**.\n"
+            "- Ao final do dia, quando a **segurança confirmar o agendamento**, "
+            "você receberá um **e-mail de confirmação de agendamento**."
         )
         col_novo, col_encerrar = st.columns(2, gap="small")
         with col_novo:
@@ -151,6 +159,10 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
     data_agenda_calculada = _calcular_data_agendamento()
 
     with st.form("form_agenda_adv", clear_on_submit=False):
+        st.caption(
+            "Informe o **Nome do Interno** e pelo menos um dos seguintes dados: "
+            "**Nome da Mãe**, **Data de Nascimento** ou **Pavilhão**."
+        )
         col1, col2 = st.columns(2, gap="small")
         with col1:
             st.date_input(
@@ -166,7 +178,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                 disabled=True,
             )
             pavilhao = st.text_input(
-                "Pavilhão *",
+                "Pavilhão",
                 placeholder="Informe o pavilhão",
             )
 
@@ -177,7 +189,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             )
             mae = st.text_input(
                 "Nome da Mãe",
-                placeholder="Nome completo da mãe (opcional)",
+                placeholder="Nome completo da mãe",
             )
             data_nasc = st.date_input(
                 "Data de Nascimento",
@@ -205,8 +217,10 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             erros.append("O campo **Nome do Advogado** é obrigatório.")
         if not nome_interno_limpo:
             erros.append("O campo **Nome do Interno** é obrigatório.")
-        if not pavilhao_limpo:
-            erros.append("O campo **Pavilhão** é obrigatório.")
+        if not (mae_limpo or data_nasc or pavilhao_limpo):
+            erros.append(
+                "Informe pelo menos um dos campos: **Nome da Mãe**, **Data de Nascimento** ou **Pavilhão**."
+            )
 
         if erros:
             st.warning(
@@ -222,7 +236,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                 "nome_interno": nome_interno_limpo,
                 "mae": mae_limpo or None,
                 "data_nasc": data_nasc.isoformat() if data_nasc else None,
-                "pavilhao": pavilhao_limpo,
+                "pavilhao": pavilhao_limpo or None,
                 "data_reg": datetime.now(timezone.utc).isoformat(),
             }
 
@@ -235,7 +249,9 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                     "data_agenda": data_agenda_final.strftime("%d/%m/%Y"),
                     "nome_adv": nome_adv_limpo,
                     "nome_interno": nome_interno_limpo,
-                    "pavilhao": pavilhao_limpo,
+                    "mae": mae_limpo or "-",
+                    "data_nasc": data_nasc.strftime("%d/%m/%Y") if data_nasc else "-",
+                    "pavilhao": pavilhao_limpo or "-",
                 }
                 st.rerun()
             except Exception as exc:
