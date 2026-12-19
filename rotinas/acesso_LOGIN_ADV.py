@@ -1,4 +1,5 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
+import re
 import bcrypt
 import streamlit as st
 from supabase import create_client, Client
@@ -7,6 +8,72 @@ from supabase import create_client, Client
 TABELA_ADVOGADOS = "advogados"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 STATUS_ATIVO = "ATIVO"
+
+UFS_VALIDAS = {
+    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
+    "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
+    "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+}
+
+
+def _apenas_digitos(valor: str) -> str:
+    return re.sub(r"\D", "", valor or "")
+
+
+def _validar_email(email: str) -> bool:
+    padrao = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
+    return re.match(padrao, email) is not None
+
+
+def _normalizar_e_validar_oab(oab: str) -> tuple[bool, str]:
+    """
+    Aceita formatos como: BA12345, BA-12345, 12.345/BA, BA12345S
+    Retorna (valido: bool, oab_padronizada: str)
+    """
+    limpa = re.sub(r"[^A-Za-z0-9]", "", str(oab)).upper()
+
+    # Caso 1: UF no início -> ex: BA12345 ou BA12345S
+    m1 = re.match(r"^([A-Z]{2})(\d{1,6})([A-Z]?)$", limpa)
+    if m1:
+        uf, num, sufixo = m1.groups()
+        if uf in UFS_VALIDAS:
+            return True, f"{uf}{num}{sufixo}"
+
+    # Caso 2: UF no final -> ex: 12345BA ou 12345SBA
+    m2 = re.match(r"^(\d{1,6})([A-Z]?)([A-Z]{2})$", limpa)
+    if m2:
+        num, sufixo, uf = m2.groups()
+        if uf in UFS_VALIDAS:
+            return True, f"{uf}{num}{sufixo}"
+
+    return False, ""
+
+
+def _identificar_credencial(valor: str) -> tuple[str | None, str]:
+    """
+    Identifica se o texto informado é E-mail, OAB ou CPF.
+    Retorna (campo_banco, valor_normalizado) ou (None, "").
+    """
+    texto = (valor or "").strip()
+    if not texto:
+        return None, ""
+
+    if "@" in texto:
+        email_limpo = texto.lower()
+        if _validar_email(email_limpo):
+            return "email", email_limpo
+        return None, ""
+
+    oab_valida, oab_padrao = _normalizar_e_validar_oab(texto)
+    if oab_valida:
+        return "oab", oab_padrao
+
+    if re.fullmatch(r"[\d.\-\s]+", texto):
+        cpf_limpo = _apenas_digitos(texto)
+        if len(cpf_limpo) == 11:
+            return "cpf", cpf_limpo
+
+    return None, ""
 
 
 def obter_supabase() -> Client | None:
@@ -33,7 +100,7 @@ def render_tela_login(
         unsafe_allow_html=True,
     )
     st.markdown(
-        f"<p style='text-align: center; color: #555;'>Para acessar <b>{titulo_modulo}</b>, confirme seu e-mail e senha cadastrados:</p>",
+        f"<p style='text-align: center; color: #555;'>Para acessar <b>{titulo_modulo}</b>, informe seu e-mail, OAB ou CPF e sua senha cadastrada:</p>",
         unsafe_allow_html=True,
     )
 
@@ -41,10 +108,10 @@ def render_tela_login(
 
     with col2:
         with st.form(key="form_login_usuario"):
-            email_input = st.text_input(
-                "E-mail de Acesso",
-                placeholder="advogado@escritorio.com.br",
-                autocomplete="email",
+            identificador_input = st.text_input(
+                "E-mail, OAB ou CPF",
+                placeholder="Ex.: advogado@escritorio.com.br, BA12345 ou 000.000.000-00",
+                autocomplete="username",
             )
             senha_input = st.text_input(
                 "Senha",
@@ -55,11 +122,16 @@ def render_tela_login(
             submit_login = st.form_submit_button("Entrar no Sistema", use_container_width=True)
 
         if submit_login:
-            email_limpo = email_input.strip().lower()
+            identificador_bruto = identificador_input.strip()
 
-            if not email_limpo or not senha_input:
-                st.error("❌ Preencha o e-mail e a senha.")
+            if not identificador_bruto or not senha_input:
+                st.error("❌ Preencha o e-mail, OAB ou CPF e a senha.")
             else:
+                campo_busca, valor_busca = _identificar_credencial(identificador_bruto)
+                if not campo_busca:
+                    st.error("❌ Informe um e-mail, OAB (ex.: BA12345) ou CPF (11 dígitos) válido.")
+                    return
+
                 supabase = supabase_client if supabase_client is not None else obter_supabase()
                 if not supabase:
                     return
@@ -68,14 +140,19 @@ def render_tela_login(
                     resposta = (
                         supabase.table(TABELA_ADVOGADOS)
                         .select("num_reg, nome, oab, cpf, email, senha, status")
-                        .eq("email", email_limpo)
+                        .eq(campo_busca, valor_busca)
                         .limit(1)
                         .execute()
                     )
                     registros = resposta.data if resposta.data else []
 
                     if not registros:
-                        st.error("❌ E-mail não encontrado na base de advogados cadastrados.")
+                        msgs_nao_encontrado = {
+                            "email": "E-mail não encontrado",
+                            "oab": "OAB não encontrada",
+                            "cpf": "CPF não encontrado",
+                        }
+                        st.error(f"❌ {msgs_nao_encontrado[campo_busca]} na base de advogados cadastrados.")
                         return
 
                     usuario_encontrado = registros[0]
