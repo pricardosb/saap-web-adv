@@ -233,3 +233,47 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                 st.session_state["ultimo_agendamento"] = {
                     "num_reg": num_gerado,
                     "data_agenda": data_agenda_final.strftime("%d/%m/%Y"),
+                    "nome_adv": nome_adv_limpo,
+                    "nome_interno": nome_interno_limpo,
+                    "pavilhao": pavilhao_limpo,
+                }
+                st.rerun()
+            except Exception as exc:
+                print(f"[ERRO SUPABASE AGENDA INSERT] {exc}")
+                st.error("❌ Erro ao registrar o agendamento no Supabase. Tente novamente ou contate o administrador.")
+
+    with st.expander("📋 Meus agendamentos registrados", expanded=False):
+        if not supabase:
+            st.info("Conexão com o Supabase indisponível.")
+            return
+        try:
+            res_lista = (
+                supabase.table(TABELA_AGENDA)
+                .select("num_reg, data_agenda, nome_adv, nome_interno, mae, data_nasc, pavilhao, data_reg")
+                .eq("nome_adv", nome_adv_sessao)
+                .order("data_agenda", desc=True)
+                .order("num_reg", desc=True)
+                .limit(50)
+                .execute()
+            )
+            linhas = res_lista.data or []
+            if not linhas:
+                st.info("Nenhum agendamento registrado até o momento.")
+            else:
+                tabela_exibicao = [
+                    {
+                        "Nº": item.get("num_reg"),
+                        "Data Agenda": _formatar_data_br(item.get("data_agenda")),
+                        "Advogado(a)": item.get("nome_adv") or "-",
+                        "Interno": item.get("nome_interno") or "-",
+                        "Mãe": item.get("mae") or "-",
+                        "Nascimento": _formatar_data_br(item.get("data_nasc")),
+                        "Pavilhão": item.get("pavilhao") or "-",
+                        "Registrado em": _formatar_datahora_br(item.get("data_reg")),
+                    }
+                    for item in linhas
+                ]
+                st.dataframe(tabela_exibicao, use_container_width=True, hide_index=True)
+        except Exception as exc:
+            print(f"[ERRO SUPABASE AGENDA SELECT] {exc}")
+            st.error("❌ Não foi possível carregar os agendamentos.")
