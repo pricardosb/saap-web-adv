@@ -2,6 +2,7 @@
 import importlib
 from datetime import date, datetime, time, timedelta, timezone
 import streamlit as st
+import streamlit.components.v1 as components
 from supabase import create_client, Client
 
 
@@ -90,6 +91,47 @@ def _encerrar_sessao() -> None:
     st.rerun()
 
 
+def _ativar_enter_proximo_campo() -> None:
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = window.parent.document;
+            if (doc._enterNextFieldBound) return;
+            doc._enterNextFieldBound = true;
+
+            doc.addEventListener("keydown", function(e) {
+                if (e.key !== "Enter") return;
+                const el = e.target;
+                if (!el || el.tagName !== "INPUT") return;
+                if (el.type === "checkbox" || el.type === "submit" || el.type === "button") return;
+
+                const form = el.closest('[data-testid="stForm"]');
+                if (!form) return;
+
+                e.preventDefault();
+                e.stopPropagation();
+
+                const focusables = Array.from(
+                    form.querySelectorAll('input:not([disabled]):not([type="hidden"]), select:not([disabled])')
+                ).filter(item => item.offsetParent !== null);
+
+                const idx = focusables.indexOf(el);
+                if (idx > -1 && idx + 1 < focusables.length) {
+                    focusables[idx + 1].focus();
+                    if (typeof focusables[idx + 1].select === "function") {
+                        focusables[idx + 1].select();
+                    }
+                }
+            }, true);
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
 def render_agendamento_adv(supabase_client: Client | None = None) -> None:
     usuario = st.session_state.get("usuario_logado")
 
@@ -114,24 +156,26 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
 
     nome_adv_sessao = str(usuario.get("nome") or "").strip()
     oab_sessao = str(usuario.get("oab") or "").strip()
+    email_adv_sessao = str(usuario.get("email") or "").strip().lower()
 
     st.markdown(
         "<h2 style='text-align: center; color: #002B7F;'>📅 Agendamento de Entrevista — Advocacia</h2>",
         unsafe_allow_html=True,
     )
 
-    identificacao = f"**Dr(a). {nome_adv_sessao}**" + (f" (OAB: {oab_sessao})" if oab_sessao else "")
+    detalhes_adv = []
+    if oab_sessao:
+        detalhes_adv.append(f"OAB: {oab_sessao}")
+    if email_adv_sessao:
+        detalhes_adv.append(f"E-mail: {email_adv_sessao}")
+    sufixo_adv = f" ({' | '.join(detalhes_adv)})" if detalhes_adv else ""
+    identificacao = f"**Dr(a). {nome_adv_sessao}**{sufixo_adv}"
     st.caption(f"Advogado(a) autenticado(a): {identificacao}")
 
     ultimo_agendamento = st.session_state.get("ultimo_agendamento")
     if ultimo_agendamento:
-        ref_num = (
-            f" (nº **{ultimo_agendamento['num_reg']}**)"
-            if ultimo_agendamento.get("num_reg") is not None
-            else ""
-        )
         st.success(
-            f"✅ **Agendamento efetuado com sucesso{ref_num}!**\n\n"
+            "✅ **Agendamento efetuado com sucesso!**\n\n"
             f"- **Data:** {ultimo_agendamento['data_agenda']}\n"
             f"- **Advogado(a):** {ultimo_agendamento['nome_adv']}\n"
             f"- **Interno:** {ultimo_agendamento['nome_interno']}\n"
@@ -201,6 +245,8 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
 
         enviado = st.form_submit_button("Confirmar Agendamento", use_container_width=True)
 
+    _ativar_enter_proximo_campo()
+
     supabase = supabase_client if supabase_client is not None else obter_supabase()
 
     if enviado:
@@ -233,6 +279,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             payload = {
                 "data_agenda": data_agenda_final.isoformat(),
                 "nome_adv": nome_adv_limpo,
+                "email": email_adv_sessao or None,
                 "nome_interno": nome_interno_limpo,
                 "mae": mae_limpo or None,
                 "data_nasc": data_nasc.isoformat() if data_nasc else None,
@@ -241,11 +288,9 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             }
 
             try:
-                res = supabase.table(TABELA_AGENDA).insert(payload).execute()
-                num_gerado = res.data[0].get("num_reg") if res.data else None
+                supabase.table(TABELA_AGENDA).insert(payload).execute()
 
                 st.session_state["ultimo_agendamento"] = {
-                    "num_reg": num_gerado,
                     "data_agenda": data_agenda_final.strftime("%d/%m/%Y"),
                     "nome_adv": nome_adv_limpo,
                     "nome_interno": nome_interno_limpo,
@@ -265,7 +310,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         try:
             res_lista = (
                 supabase.table(TABELA_AGENDA)
-                .select("num_reg, data_agenda, nome_adv, nome_interno, mae, data_nasc, pavilhao, data_reg")
+                .select("num_reg, data_agenda, nome_adv, email, nome_interno, mae, data_nasc, pavilhao, data_reg")
                 .eq("nome_adv", nome_adv_sessao)
                 .order("data_agenda", desc=True)
                 .order("num_reg", desc=True)
@@ -281,6 +326,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                         "Nº": item.get("num_reg"),
                         "Data Agenda": _formatar_data_br(item.get("data_agenda")),
                         "Advogado(a)": item.get("nome_adv") or "-",
+                        "E-mail": item.get("email") or "-",
                         "Interno": item.get("nome_interno") or "-",
                         "Mãe": item.get("mae") or "-",
                         "Nascimento": _formatar_data_br(item.get("data_nasc")),
