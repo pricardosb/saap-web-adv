@@ -1,10 +1,15 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
-import streamlit as st
 import bcrypt
+import streamlit as st
 from supabase import create_client, Client
-from config import LISTA_UNIDADES  # Importando de forma unificada
 
-def obter_supabase() -> Client:
+
+TABELA_ADVOGADOS = "advogados"
+STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
+STATUS_ATIVO = "ATIVO"
+
+
+def obter_supabase() -> Client | None:
     try:
         url = st.secrets["SUPABASE_URL"]
         key = st.secrets["SUPABASE_KEY"]
@@ -12,116 +17,105 @@ def obter_supabase() -> Client:
     except KeyError:
         st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
         return None
+    except Exception as exc:
+        print(f"[ERRO SUPABASE INIT] {exc}")
+        st.error("❌ Falha ao conectar ao Supabase.")
+        return None
 
-def render_tela_login(modulo_destino):
-    st.markdown("<h2 style='text-align: center; color: #002B7F;'>🔐 Acesso Restrito</h2>", unsafe_allow_html=True)
-    st.markdown(f"<p style='text-align: center; color: #555;'>Para acessar a rotina <b>{modulo_destino.replace('_', ' ').title()}</b>, selecione sua unidade e faça o login abaixo:</p>", unsafe_allow_html=True)
-    
-    col1, col2, col3 = st.columns([1, 2, 1])
-    
+
+def render_tela_login(
+    modulo_destino: str = "Agendamento de Entrevista",
+    supabase_client: Client | None = None,
+) -> None:
+    titulo_modulo = modulo_destino.replace("_", " ").title()
+    st.markdown(
+        "<h2 style='text-align: center; color: #002B7F;'>🔐 Acesso Restrito — Advocacia</h2>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f"<p style='text-align: center; color: #555;'>Para acessar <b>{titulo_modulo}</b>, confirme seu e-mail e senha cadastrados:</p>",
+        unsafe_allow_html=True,
+    )
+
+    _, col2, _ = st.columns([1, 2, 1])
+
     with col2:
-        # Compatibilidade caso LISTA_UNIDADES seja lista ou dicionário
-        if isinstance(LISTA_UNIDADES, dict):
-            lista_opcoes_unidades = list(LISTA_UNIDADES.keys())
-        else:
-            lista_opcoes_unidades = LISTA_UNIDADES
-
-        unidade_atual_idx = 0
-        sigla_atual_sessao = st.session_state.get("unidade_selecionada", "CPFS")
-        
-        for idx, opcao in enumerate(lista_opcoes_unidades):
-            if sigla_atual_sessao in opcao:
-                unidade_atual_idx = idx
-                break
-
-        unidade_escolhida = st.selectbox(
-            "🏢 Unidade Prisional de Acesso",
-            options=lista_opcoes_unidades,
-            index=unidade_atual_idx,
-            key="selectbox_unidade_modulo_login"
-        )
-        
-        sigla_escolhida = unidade_escolhida
-        st.session_state["unidade_selecionada"] = sigla_escolhida
-
         with st.form(key="form_login_usuario"):
-            email_input = st.text_input("E-mail de Acesso")
-            senha_input = st.text_input("Senha", type="password")
-            
+            email_input = st.text_input(
+                "E-mail de Acesso",
+                placeholder="advogado@escritorio.com.br",
+                autocomplete="email",
+            )
+            senha_input = st.text_input(
+                "Senha",
+                type="password",
+                placeholder="Digite sua senha cadastrada",
+                autocomplete="current-password",
+            )
             submit_login = st.form_submit_button("Entrar no Sistema", use_container_width=True)
-            
-            if submit_login:
-                email_limpo = email_input.strip().lower()
-                senha_limpa = senha_input.strip()
-                
-                if not email_limpo or not senha_limpa:
-                    st.error("❌ Preencha o e-mail e a senha.")
-                else:
-                    # 1. VALIDAÇÃO DIRETA DO SUPERMASTER (Independe de unidade e de banco)
-                    email_master_config = st.secrets.get("EMAIL_MASTER", "").strip().lower()
-                    senha_master_config = st.secrets.get("MASTER_PASSWORD", "")
-                    
-                    if email_master_config and email_limpo == email_master_config and senha_limpa == senha_master_config:
-                        usuario_master_virtual = {
-                            "email": email_master_config,
-                            "nome": "Supermaster (Criador)",
-                            "status": "Master",
-                            "unidade": sigla_escolhida
-                        }
-                        st.session_state["usuario_logado"] = usuario_master_virtual
-                        st.session_state["is_master_active"] = True
-                        st.success("✅ Acesso Master Global concedido com sucesso!")
-                        st.rerun()
 
-                    # 2. FLUXO NORMAL PARA OS DEMAIS USUÁRIOS
-                    supabase = obter_supabase()
-                    if not supabase:
+        if submit_login:
+            email_limpo = email_input.strip().lower()
+
+            if not email_limpo or not senha_input:
+                st.error("❌ Preencha o e-mail e a senha.")
+            else:
+                supabase = supabase_client if supabase_client is not None else obter_supabase()
+                if not supabase:
+                    return
+
+                try:
+                    resposta = (
+                        supabase.table(TABELA_ADVOGADOS)
+                        .select("num_reg, nome, oab, cpf, email, senha, status")
+                        .eq("email", email_limpo)
+                        .limit(1)
+                        .execute()
+                    )
+                    registros = resposta.data if resposta.data else []
+
+                    if not registros:
+                        st.error("❌ E-mail não encontrado na base de advogados cadastrados.")
                         return
-                    
+
+                    usuario_encontrado = registros[0]
+                    senha_hash = str(usuario_encontrado.get("senha") or "").strip()
+                    status_conta = str(usuario_encontrado.get("status") or "").strip().upper()
+
+                    senha_valida = False
                     try:
-                        resposta = supabase.table("cadastros").select("*").execute()
-                        lista_usuarios = resposta.data if resposta.data else []
-                        
-                        usuario_encontrado = None
-                        for u in lista_usuarios:
-                            email_cadastrado = str(u.get("email", "")).strip().lower()
-                            unidade_cadastrada = str(u.get("unidade", "")).strip()
-                            
-                            if email_cadastrado == email_limpo:
-                                if unidade_cadastrada in unidade_escolhida or unidade_cadastrada.upper() == unidade_escolhida.upper():
-                                    usuario_encontrado = u
-                                    break
-                        
-                        if not usuario_encontrado:
-                            st.error("❌ E-mail não encontrado ou não pertence a esta unidade na base de dados.")
-                        else:
-                            senha_salva = str(usuario_encontrado.get("senha", "")).strip().encode('utf-8')
-                            status_conta = str(usuario_encontrado.get("status", "")).strip().lower()
-                            status_senha = str(usuario_encontrado.get("senha_st", "")).strip().lower()
-                            
-                            tipo_usuario = str(usuario_encontrado.get("status", "")).strip().capitalize()
-                            is_master = tipo_usuario == "Master" or (email_master_config and email_limpo == email_master_config)
+                        if senha_hash:
+                            senha_valida = bcrypt.checkpw(
+                                senha_input.encode("utf-8"),
+                                senha_hash.encode("utf-8"),
+                            )
+                    except Exception:
+                        senha_valida = False
 
-                            # Verificação de senha robusta compatível com bcrypt
-                            senha_valida = False
-                            try:
-                                senha_valida = bcrypt.checkpw(senha_limpa.encode('utf-8'), senha_salva)
-                            except Exception:
-                                senha_valida = (senha_salva.decode('utf-8') == senha_limpa)
+                    if not senha_valida:
+                        st.error("❌ Senha incorreta.")
+                        return
 
-                            if not senha_valida:
-                                st.error("❌ Senha incorreta.")
-                            elif not is_master and (status_senha != "ativa" and status_conta not in ["confirmado", "ativo", "aprovado"]):
-                                st.warning("⚠️ **Atenção:** Seu cadastro ainda precisa ser liberado/aprovado pela administração da unidade.")
-                            else:
-                                st.session_state["usuario_logado"] = usuario_encontrado
-                                st.session_state["is_master_active"] = True if is_master else False
-                                    
-                                st.success(f"✅ Bem-vindo(a), {usuario_encontrado.get('nome')}!")
-                                st.rerun()
-                                
-                    except Exception as e:
-                        st.error(f"Erro ao consultar o Supabase: {e}")
+                    if status_conta == STATUS_PENDENTE:
+                        st.warning(
+                            "⚠️ **Cadastro pendente de ativação.** "
+                            "Abra seu e-mail, copie o token recebido e clique no link de confirmação para ativar seu acesso."
+                        )
+                        return
+
+                    if status_conta != STATUS_ATIVO:
+                        st.warning("⚠️ **Atenção:** Seu cadastro não está ativo. Contate o administrador.")
+                        return
+
+                    dados_sessao = {k: v for k, v in usuario_encontrado.items() if k != "senha"}
+                    st.session_state["usuario_logado"] = dados_sessao
+
+                    st.success(f"✅ Bem-vindo(a), {dados_sessao.get('nome', '')}!")
+                    st.rerun()
+
+                except Exception as exc:
+                    print(f"[ERRO LOGIN SUPABASE] {exc}")
+                    st.error("❌ Erro ao consultar o Supabase. Tente novamente ou contate o administrador.")
 
     st.markdown("---")
     col_a, col_b = st.columns(2)

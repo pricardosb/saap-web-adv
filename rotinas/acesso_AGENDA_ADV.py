@@ -1,0 +1,234 @@
+# © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
+import importlib
+from datetime import date, datetime, timedelta, timezone
+import streamlit as st
+from supabase import create_client, Client
+
+
+TABELA_AGENDA = "agenda_adv"
+STATUS_ATIVO = "ATIVO"
+FUSO_BAHIA = timezone(timedelta(hours=-3))
+
+
+def _hoje_bahia() -> date:
+    return datetime.now(FUSO_BAHIA).date()
+
+
+def _formatar_data_br(valor: str | None) -> str:
+    if not valor:
+        return "-"
+    try:
+        return date.fromisoformat(str(valor)[:10]).strftime("%d/%m/%Y")
+    except Exception:
+        return str(valor)
+
+
+def _formatar_datahora_br(valor: str | None) -> str:
+    if not valor:
+        return "-"
+    try:
+        dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+        return dt.astimezone(FUSO_BAHIA).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return str(valor)
+
+
+def obter_supabase() -> Client | None:
+    try:
+        url = st.secrets["SUPABASE_URL"]
+        key = st.secrets["SUPABASE_KEY"]
+        return create_client(url, key)
+    except KeyError:
+        st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
+        return None
+    except Exception as exc:
+        print(f"[ERRO SUPABASE INIT] {exc}")
+        st.error("❌ Falha ao conectar ao Supabase.")
+        return None
+
+
+def _carregar_modulo_login():
+    for candidato in (
+        "rotinas.acesso_LOGIN_ADV",
+        "acesso_LOGIN_ADV",
+        "rotinas.login_ADV",
+        "login_ADV",
+    ):
+        try:
+            return importlib.import_module(candidato), None
+        except ModuleNotFoundError:
+            continue
+        except Exception as exc:
+            return None, str(exc)
+    return None, "Arquivo acesso_LOGIN_ADV.py não encontrado em rotinas/ nem na raiz."
+
+
+def _encerrar_sessao() -> None:
+    st.session_state.pop("usuario_logado", None)
+    st.rerun()
+
+
+def render_agendamento_adv(supabase_client: Client | None = None) -> None:
+    usuario = st.session_state.get("usuario_logado")
+
+    if usuario:
+        status_sessao = str(usuario.get("status") or "").strip().upper()
+        if status_sessao != STATUS_ATIVO:
+            usuario = None
+            st.session_state.pop("usuario_logado", None)
+
+    if not usuario:
+        modulo_login, erro_login = _carregar_modulo_login()
+        fn_login = getattr(modulo_login, "render_tela_login", None) if modulo_login else None
+        if callable(fn_login):
+            try:
+                fn_login("Agendamento de Entrevista", supabase_client)
+            except TypeError:
+                fn_login("Agendamento de Entrevista")
+        else:
+            st.error(f"❌ Não foi possível carregar o módulo de login: {erro_login}")
+        return
+
+    nome_adv_sessao = str(usuario.get("nome") or "").strip()
+    oab_sessao = str(usuario.get("oab") or "").strip()
+
+    st.markdown(
+        "<h2 style='text-align: center; color: #002B7F;'>📅 Agendamento de Entrevista — Advocacia</h2>",
+        unsafe_allow_html=True,
+    )
+
+    col_info, col_sair = st.columns([4, 1])
+    with col_info:
+        identificacao = f"**{nome_adv_sessao}**" + (f" (OAB: {oab_sessao})" if oab_sessao else "")
+        st.caption(f"Advogado(a) autenticado(a): {identificacao}")
+    with col_sair:
+        if st.button("Sair", key="btn_sair_agenda_adv", use_container_width=True):
+            _encerrar_sessao()
+
+    hoje_ba = _hoje_bahia()
+
+    with st.form("form_agenda_adv", clear_on_submit=False):
+        col1, col2 = st.columns(2, gap="small")
+        with col1:
+            data_agenda = st.date_input(
+                "Data do Agendamento *",
+                value=hoje_ba,
+                min_value=hoje_ba,
+                format="DD/MM/YYYY",
+            )
+            st.text_input(
+                "Nome do Advogado *",
+                value=nome_adv_sessao,
+                disabled=True,
+            )
+            pavilhao = st.text_input(
+                "Pavilhão *",
+                placeholder="Informe o pavilhão",
+            )
+
+        with col2:
+            nome_interno = st.text_input(
+                "Nome do Interno *",
+                placeholder="Nome completo do interno",
+            )
+            mae = st.text_input(
+                "Nome da Mãe",
+                placeholder="Nome completo da mãe (opcional)",
+            )
+            data_nasc = st.date_input(
+                "Data de Nascimento",
+                value=None,
+                min_value=date(1900, 1, 1),
+                max_value=hoje_ba,
+                format="DD/MM/YYYY",
+            )
+
+        enviado = st.form_submit_button("Confirmar Agendamento", use_container_width=True)
+
+    supabase = supabase_client if supabase_client is not None else obter_supabase()
+
+    if enviado:
+        nome_adv_limpo = " ".join(nome_adv_sessao.strip().split())
+        nome_interno_limpo = " ".join(nome_interno.strip().split()).upper()
+        mae_limpo = " ".join(mae.strip().split()).upper()
+        pavilhao_limpo = " ".join(pavilhao.strip().split()).upper()
+
+        erros = []
+        if not data_agenda:
+            erros.append("O campo **Data do Agendamento** é obrigatório.")
+        if not nome_adv_limpo:
+            erros.append("O campo **Nome do Advogado** é obrigatório.")
+        if not nome_interno_limpo:
+            erros.append("O campo **Nome do Interno** é obrigatório.")
+        if not pavilhao_limpo:
+            erros.append("O campo **Pavilhão** é obrigatório.")
+
+        if erros:
+            st.warning(
+                "⚠️ **Corrija as pendências abaixo antes de salvar:**\n\n"
+                + "\n".join(f"- {erro}" for erro in erros)
+            )
+        elif not supabase:
+            st.error("❌ Cliente do Supabase indisponível.")
+        else:
+            payload = {
+                "data_agenda": data_agenda.isoformat(),
+                "nome_adv": nome_adv_limpo,
+                "nome_interno": nome_interno_limpo,
+                "mae": mae_limpo or None,
+                "data_nasc": data_nasc.isoformat() if data_nasc else None,
+                "pavilhao": pavilhao_limpo,
+                "data_reg": datetime.now(timezone.utc).isoformat(),
+            }
+
+            try:
+                res = supabase.table(TABELA_AGENDA).insert(payload).execute()
+                num_gerado = res.data[0].get("num_reg") if res.data else None
+                ref_num = f" (nº **{num_gerado}**)" if num_gerado is not None else ""
+
+                st.success(
+                    f"✅ **Agendamento registrado com sucesso{ref_num}!**\n\n"
+                    f"- **Data:** {data_agenda.strftime('%d/%m/%Y')}\n"
+                    f"- **Advogado(a):** {nome_adv_limpo}\n"
+                    f"- **Interno:** {nome_interno_limpo}\n"
+                    f"- **Pavilhão:** {pavilhao_limpo}"
+                )
+            except Exception as exc:
+                print(f"[ERRO SUPABASE AGENDA INSERT] {exc}")
+                st.error("❌ Erro ao registrar o agendamento no Supabase. Tente novamente ou contate o administrador.")
+
+    with st.expander("📋 Meus agendamentos registrados", expanded=False):
+        if not supabase:
+            st.info("Conexão com o Supabase indisponível.")
+            return
+        try:
+            res_lista = (
+                supabase.table(TABELA_AGENDA)
+                .select("num_reg, data_agenda, nome_adv, nome_interno, mae, data_nasc, pavilhao, data_reg")
+                .eq("nome_adv", nome_adv_sessao)
+                .order("data_agenda", desc=True)
+                .order("num_reg", desc=True)
+                .limit(50)
+                .execute()
+            )
+            linhas = res_lista.data or []
+            if not linhas:
+                st.info("Nenhum agendamento registrado até o momento.")
+            else:
+                tabela_exibicao = [
+                    {
+                        "Nº": item.get("num_reg"),
+                        "Data Agenda": _formatar_data_br(item.get("data_agenda")),
+                        "Advogado(a)": item.get("nome_adv") or "-",
+                        "Interno": item.get("nome_interno") or "-",
+                        "Mãe": item.get("mae") or "-",
+                        "Nascimento": _formatar_data_br(item.get("data_nasc")),
+                        "Pavilhão": item.get("pavilhao") or "-",
+                        "Registrado em": _formatar_datahora_br(item.get("data_reg")),
+                    }
+                    for item in linhas
+                ]
+                st.dataframe(tabela_exibicao, use_container_width=True, hide_index=True)
+        except Exception as exc:
+            print(f"[ERRO SUPABASE AGENDA SELECT] {exc}")
+            st.error("❌ Não foi possível carregar os agendamentos.")

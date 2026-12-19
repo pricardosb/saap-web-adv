@@ -33,6 +33,7 @@ acesso_CADASTRO_ADV = _carregar_rotina("acesso_CADASTRO_ADV")
 acesso_CONFIRMACAO_ADV = _carregar_rotina("acesso_CONFIRMACAO_ADV")
 acesso_LOGIN_ADV = _carregar_rotina("acesso_LOGIN_ADV")
 acesso_EXCLUSAO_ADV = _carregar_rotina("acesso_EXCLUSAO_ADV")
+acesso_AGENDA_ADV = _carregar_rotina("acesso_AGENDA_ADV")
 visitante_AGENDAR_ADV = _carregar_rotina("visitante_AGENDAR_ADV")
 
 # --- INICIALIZAÇÃO SEGURA DO ESTADO DA SESSÃO ---
@@ -178,7 +179,7 @@ if st.session_state["pagina"] == "menu":
 
     with col2:
         if st.button("AGENDAMENTO", key="menu_btn_agendamento", use_container_width=True):
-            realizar_navegacao("visitante_agendar")
+            realizar_navegacao("agenda_adv")
 
     with col3:
         usr = st.session_state.get("usuario_logado")
@@ -244,6 +245,22 @@ else:
     elif pagina_atual in ["alterar_cadastro", "esqueci_senha"]:
         nome_amigavel = pagina_atual.replace("_", " ").title()
         st.info(f"🚧 Rotina **{nome_amigavel}** em desenvolvimento.")
+
+    elif pagina_atual == "agenda_adv":
+        fn = getattr(acesso_AGENDA_ADV, "render_agendamento_adv", None)
+        if callable(fn):
+            supabase_client = obter_supabase()
+            if supabase_client:
+                try:
+                    fn(supabase_client)
+                except Exception as e:
+                    st.error(f"Erro ao carregar a rotina de agendamento: {e}")
+            else:
+                st.error("❌ Falha na conexão com o Supabase.")
+        else:
+            detalhe = ERROS_IMPORT_ROTINAS.get("acesso_AGENDA_ADV")
+            msg = f" — Detalhe: {detalhe}" if detalhe else ""
+            st.error(f"❌ Rotina `render_agendamento_adv` indisponível em `rotinas/acesso_AGENDA_ADV.py`{msg}.")
 
     elif pagina_atual == "visitante_agendar":
         fn = getattr(visitante_AGENDAR_ADV, "render_agendar_visita", None)
