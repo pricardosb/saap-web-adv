@@ -19,16 +19,20 @@ def _hoje_bahia() -> date:
 def _calcular_data_agendamento(agora: datetime | None = None) -> date:
     if agora is None:
         agora = datetime.now(FUSO_BAHIA)
+    elif agora.tzinfo is not None:
+        agora = agora.astimezone(FUSO_BAHIA)
 
-    data_alvo = agora.date()
+    # Por padrão, todo agendamento vale para o dia seguinte
+    data_alvo = agora.date() + timedelta(days=1)
 
-    # Se o horário for maior que 16:30, avança para o dia seguinte
-    if agora.time() > HORA_LIMITE_AGENDAMENTO:
+    # A partir das 16:30 (inclusive), encerra o dia seguinte e avança +1 dia
+    if agora.time() >= HORA_LIMITE_AGENDAMENTO:
         data_alvo += timedelta(days=1)
 
-    # Se cair em sexta (4), sábado (5) ou domingo (6), avança para a segunda seguinte
-    if data_alvo.weekday() in (4, 5, 6):
-        data_alvo += timedelta(days=7 - data_alvo.weekday())
+    # Pula dias sem atendimento: sexta (4), sábado (5) e domingo (6).
+    # Se houver atendimento às sextas, troque (4, 5, 6) por (5, 6).
+    while data_alvo.weekday() in (4, 5, 6):
+        data_alvo += timedelta(days=1)
 
     return data_alvo
 
@@ -207,8 +211,9 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             "Informe o **Nome do Interno** e pelo menos um dos seguintes dados: "
             "**Nome da Mãe**, **Data de Nascimento** ou **Pavilhão**."
         )
-        col1, col2 = st.columns(2, gap="small")
-        with col1:
+        # Linha 1 (travados): Data do Agendamento | Nome do Advogado
+        row1_col1, row1_col2 = st.columns(2, gap="small")
+        with row1_col1:
             st.date_input(
                 "Data do Agendamento *",
                 value=data_agenda_calculada,
@@ -216,31 +221,41 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                 disabled=True,
                 key=f"data_agenda_travada_{data_agenda_calculada.isoformat()}",
             )
+        with row1_col2:
             st.text_input(
                 "Nome do Advogado *",
                 value=nome_adv_sessao,
                 disabled=True,
-            )
-            pavilhao = st.text_input(
-                "Pavilhão",
-                placeholder="Informe o pavilhão",
+                key=f"nome_adv_travado_{nome_adv_sessao}",
             )
 
-        with col2:
+        # Linha 2: Nome do Interno | Nome da Mãe
+        row2_col1, row2_col2 = st.columns(2, gap="small")
+        with row2_col1:
             nome_interno = st.text_input(
                 "Nome do Interno *",
                 placeholder="Nome completo do interno",
             )
+        with row2_col2:
             mae = st.text_input(
                 "Nome da Mãe",
                 placeholder="Nome completo da mãe",
             )
+
+        # Linha 3: Data de Nascimento | Pavilhão
+        row3_col1, row3_col2 = st.columns(2, gap="small")
+        with row3_col1:
             data_nasc = st.date_input(
                 "Data de Nascimento",
                 value=None,
                 min_value=date(1900, 1, 1),
                 max_value=hoje_ba,
                 format="DD/MM/YYYY",
+            )
+        with row3_col2:
+            pavilhao = st.text_input(
+                "Pavilhão",
+                placeholder="Informe o pavilhão",
             )
 
         enviado = st.form_submit_button("Confirmar Agendamento", use_container_width=True)
