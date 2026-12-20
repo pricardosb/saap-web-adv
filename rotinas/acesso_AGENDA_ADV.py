@@ -29,9 +29,8 @@ def _calcular_data_agendamento(agora: datetime | None = None) -> date:
     if agora.time() >= HORA_LIMITE_AGENDAMENTO:
         data_alvo += timedelta(days=1)
 
-    # Pula dias sem atendimento: sexta (4), sábado (5) e domingo (6).
-    # Se houver atendimento às sextas, troque (4, 5, 6) por (5, 6).
-    while data_alvo.weekday() in (4, 5, 6):
+    # Pula dias sem atendimento: sábado (5) e domingo (6) (atendimento de segunda a sexta).
+    while data_alvo.weekday() in (5, 6):
         data_alvo += timedelta(days=1)
 
     return data_alvo
