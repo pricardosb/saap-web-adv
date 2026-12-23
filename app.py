@@ -139,13 +139,13 @@ if st.session_state["pagina"] == "menu":
         """
         <div style='text-align: center; padding: 1.5rem 1rem; background: linear-gradient(135deg, #002B7F 0%, #1E3C72 100%); color: white; border-radius: 12px; margin-bottom: 2.5rem; box-shadow: 0 6px 15px rgba(0, 0, 0, 0.18); border-bottom: 4px solid #CE1126;'>
             <div style='background-color: rgba(255, 255, 255, 0.15); padding: 4px 16px; border-radius: 20px; font-size: 0.85rem; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #FFD700; display: inline-block; margin-bottom: 8px;'>
-                SEAP - BAHIA
+                ADVOGADOS | Agendamento | Versão 1.0
             </div>
             <h1 style='margin: 4px 0 8px 0; font-size: 1.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; text-shadow: 0 2px 4px rgba(0,0,0,0.3);'>
-                SISTEMA DE APOIO A ATIVIDADE PRISIONAL / SAAP - WEB
+                AGENDAMENTO ONLINE PARA ATENDIMENTO A INTERNOS - CPFS
             </h1>
             <p style='margin: 0; font-size: 1.05rem; font-weight: 400; opacity: 0.95; font-style: italic; color: #F0F4F8;'>
-                'Portal de Acesso e Agendamento de Visitas'
+                'Portal de Acesso de Advogados - Agendamentos'
             </p>
         </div>
         """,
