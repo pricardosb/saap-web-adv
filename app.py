@@ -10,7 +10,7 @@ from supabase import create_client, Client
 
 UNIDADE_PADRAO = "CPFS"
 
-st.set_page_config(page_title="SAAP - WEB | Agendamento", layout="wide")
+st.set_page_config(page_title="ADVOGADOS | Agendamento | Versão 1", layout="wide")
 
 ROOT_DIR = Path(__file__).resolve().parent
 if str(ROOT_DIR) not in sys.path:
