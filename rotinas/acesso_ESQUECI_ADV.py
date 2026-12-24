@@ -154,7 +154,8 @@ def _montar_email_recuperacao(
     token_esc = html.escape(token_str)
 
     token_url = quote(token_str, safe="")
-    link_redefinicao = f"{app_url}/?nav=esqueci_senha&token={token_url}"
+    email_url = quote(destinatario.strip().lower(), safe="")
+    link_redefinicao = f"{app_url}/?nav=esqueci_senha&token={token_url}&email={email_url}"
     link_esc = html.escape(link_redefinicao, quote=True)
 
     bloco_oab_html = ""
@@ -482,11 +483,14 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
     if not supabase:
         return
 
-    # Se veio pelo link do e-mail com token, entra direto na etapa de redefinição
+    email_resolvido_por_token = ""
     if token_url:
         st.session_state["esqueci_etapa"] = "redefinir"
         if not email_url:
-            email_url = _buscar_email_pendente_por_token(supabase, token_url)
+            email_resolvido_por_token = _buscar_email_pendente_por_token(supabase, token_url)
+            if email_resolvido_por_token:
+                email_url = email_resolvido_por_token
+                st.session_state["esqueci_email_alvo"] = email_url
     elif "esqueci_etapa" not in st.session_state:
         st.session_state["esqueci_etapa"] = "solicitar"
 
@@ -590,7 +594,6 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                     {"token": novo_token, "status": STATUS_PENDENTE}
                 ).eq("num_reg", num_reg_alvo).execute()
 
-                # Se houver sessão aberta desse advogado, encerra por segurança
                 st.session_state.pop("usuario_logado", None)
                 st.session_state.pop("ultimo_agendamento", None)
                 st.session_state.pop("agenda_data_exibida", None)
@@ -608,6 +611,8 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
 
     # --- ETAPA 2: VALIDAR TOKEN E CADASTRAR/CONFIRMAR NOVA SENHA ---
     email_padrao = email_url or str(st.session_state.get("esqueci_email_alvo") or "").strip().lower()
+    bloquear_token = bool(token_url)
+    bloquear_email = bool(token_url and email_padrao)
 
     with col_centro:
         st.markdown(
@@ -626,15 +631,15 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                 "E-mail Cadastrado *",
                 value=email_padrao,
                 autocomplete="email",
-                disabled=bool(email_url),
-                key=f"esqueci_email_{'locked' if email_url else 'free'}",
+                disabled=bloquear_email,
+                key=f"esqueci_email_{'locked' if bloquear_email else 'free'}",
             )
             token_digitado = st.text_input(
                 "Token recebido por e-mail *",
                 value=token_url,
                 autocomplete="off",
-                disabled=bool(token_url),
-                key=f"esqueci_token_{'locked' if token_url else 'free'}",
+                disabled=bloquear_token,
+                key=f"esqueci_token_{'locked' if bloquear_token else 'free'}",
             )
             nova_senha = st.text_input(
                 "Nova Senha * (Modelo: Adv@2026)",
@@ -662,18 +667,19 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
             "(mín. 8 caracteres, letra maiúscula, minúscula, número e caractere especial)."
         )
 
-        if st.button(
-            "🔄 Solicitar novo token / Informar outro login",
-            key="btn_voltar_solicitar_token",
-            width="stretch",
-        ):
-            _limpar_parametros_redefinicao()
+        if bloquear_email or bloquear_token:
+            if st.button(
+                "🔄 Digitar outro e-mail / token",
+                key="btn_voltar_solicitar_token",
+                width="stretch",
+            ):
+                _limpar_parametros_redefinicao()
 
         if not btn_salvar:
             return
 
-        email_alvo = (email_url or email_digitado).strip().lower()
-        token_alvo = (token_url or token_digitado).strip()
+        email_alvo = (email_padrao if bloquear_email else email_digitado).strip().lower()
+        token_alvo = (token_url if bloquear_token else token_digitado).strip()
 
         erros = []
         if not email_alvo:
