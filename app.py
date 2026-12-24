@@ -68,15 +68,6 @@ if nav_raw:
         st.query_params.clear()
 
 
-# --- FLAG DE RECARREGAMENTO COMPLETO AO VOLTAR AO MENU ---
-deve_recarregar_pagina = bool(st.session_state.pop("_recarregar_pagina_completa", False))
-if deve_recarregar_pagina:
-    nav_alvo = ""
-    st.session_state["pagina"] = "menu"
-    st.session_state["pagina_fechada"] = False
-    st.query_params.clear()
-
-
 @st.cache_resource(show_spinner=False)
 def _criar_cliente_supabase(url: str, key: str) -> Client:
     return create_client(url, key)
@@ -115,65 +106,6 @@ def realizar_navegacao(destino: str) -> None:
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
     st.query_params.clear()
     st.rerun()
-
-
-def voltar_ao_menu_com_reload() -> None:
-    _limpar_sessao_local()
-    st.session_state["pagina"] = "menu"
-    st.session_state["pagina_fechada"] = False
-    st.session_state["ultimo_acesso"] = time.time()
-    st.session_state["_recarregar_pagina_completa"] = True
-    st.query_params.clear()
-    st.rerun()
-
-
-def _recarregar_pagina_completa_navegador() -> None:
-    st.iframe(
-        """
-        <script>
-        (function() {
-            try {
-                if (window.frameElement) {
-                    window.frameElement.style.display = "none";
-                    const cont = window.frameElement.closest('[data-testid="stElementContainer"]');
-                    if (cont && !cont.querySelector("input, button")) {
-                        cont.style.display = "none";
-                    }
-                }
-            } catch (e) {}
-
-            function obterJanelaAlvo() {
-                const candidatas = [window.parent, window.top, window];
-                for (const win of candidatas) {
-                    try {
-                        if (win && win.location && win.location.href) {
-                            return win;
-                        }
-                    } catch (e) {}
-                }
-                return window;
-            }
-
-            setTimeout(function() {
-                try {
-                    const targetWin = obterJanelaAlvo();
-                    const urlObj = new URL(targetWin.location.href);
-                    const urlLimpa = urlObj.origin + urlObj.pathname;
-                    if (targetWin.location.href !== urlLimpa) {
-                        targetWin.location.replace(urlLimpa);
-                    } else {
-                        targetWin.location.reload();
-                    }
-                } catch (e) {
-                    try { window.location.reload(); } catch (_) {}
-                }
-            }, 60);
-        })();
-        </script>
-        """,
-        height=1,
-        width=1,
-    )
 
 
 def _tentar_fechar_aba() -> None:
@@ -458,10 +390,6 @@ st.markdown(
 )
 
 
-if deve_recarregar_pagina:
-    _recarregar_pagina_completa_navegador()
-
-
 # --- VERIFICAÇÃO DE INATIVIDADE (5 MINUTOS) ---
 tempo_inativo = time.time() - float(st.session_state["ultimo_acesso"])
 if tempo_inativo > TEMPO_LIMITE_SEGUNDOS and st.session_state["usuario_logado"] is not None:
@@ -498,7 +426,7 @@ if st.session_state.get("pagina_fechada"):
         )
         st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
         if st.button("↩️ Voltar ao Portal", key="btn_reabrir_portal", width="stretch"):
-            voltar_ao_menu_com_reload()
+            realizar_navegacao("menu")
 
 # --- TELA PRINCIPAL (MENU) ---
 elif st.session_state["pagina"] == "menu":
@@ -556,7 +484,7 @@ else:
 
     st.markdown('<div class="btn-voltar-fixo"></div>', unsafe_allow_html=True)
     if st.button("⬅️ VOLTAR AO MENU", key=f"btn_voltar_{pagina_atual}", width="stretch"):
-        voltar_ao_menu_com_reload()
+        realizar_navegacao("menu")
 
     st.markdown("<div style='margin-top: 3.5rem;'></div>", unsafe_allow_html=True)
 
