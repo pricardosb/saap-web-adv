@@ -527,14 +527,6 @@ elif st.session_state["pagina"] == "menu":
             st.markdown('<div class="saap-menu-popover-marker"></div>', unsafe_allow_html=True)
             if st.button("Cadastrar Dados Pessoais", key="menu_pop_cadastrar", width="stretch"):
                 realizar_navegacao("cadastrar_acesso")
-    _, col1, col2, col3, _ = st.columns([0.5, 2, 2, 2, 0.5], vertical_alignment="center")
-
-    with col1:
-        st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
-        with st.popover("PRIMEIRO ACESSO", width="stretch"):
-            st.markdown('<div class="saap-menu-popover-marker"></div>', unsafe_allow_html=True)
-            if st.button("Cadastrar Dados Pessoais", key="menu_pop_cadastrar", width="stretch"):
-                realizar_navegacao("cadastrar_acesso")
             if st.button("Confirmar Cadastro - ATIVAR", key="menu_pop_confirmar", width="stretch"):
                 realizar_navegacao("confirmar_acesso")
             if st.button("Alterar Cadastro", key="menu_pop_alterar", width="stretch"):
