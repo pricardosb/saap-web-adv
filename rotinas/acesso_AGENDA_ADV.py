@@ -6,7 +6,6 @@ import smtplib
 from datetime import date, datetime, time, timedelta, timezone
 from email.message import EmailMessage
 import streamlit as st
-import streamlit.components.v1 as components
 from supabase import create_client, Client
 
 
@@ -390,7 +389,7 @@ def _encerrar_sessao(supabase_client: Client | None, usuario: dict) -> None:
 
 
 def _ativar_enter_proximo_campo() -> None:
-    components.html(
+    st.iframe(
         """
         <script>
         (function() {
@@ -524,11 +523,11 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         st.info(_montar_orientacoes_md())
         col_novo, col_encerrar = st.columns(2, gap="small")
         with col_novo:
-            if st.button("📅 Novo Agendamento", key="btn_novo_agendamento", use_container_width=True):
+            if st.button("📅 Novo Agendamento", key="btn_novo_agendamento", width="stretch"):
                 st.session_state.pop("ultimo_agendamento", None)
                 st.rerun()
         with col_encerrar:
-            if st.button("🔒 Encerrar Sessão", key="btn_encerrar_sessao_pos_agenda", use_container_width=True):
+            if st.button("🔒 Encerrar Sessão", key="btn_encerrar_sessao_pos_agenda", width="stretch"):
                 _encerrar_sessao(supabase_client, usuario)
         return
 
@@ -591,9 +590,9 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         # Linha 4: Ações do formulário
         btn_col1, btn_col2 = st.columns(2, gap="small")
         with btn_col1:
-            enviado = st.form_submit_button("Confirmar Agendamento", use_container_width=True)
+            enviado = st.form_submit_button("Confirmar Agendamento", width="stretch")
         with btn_col2:
-            encerrar_no_form = st.form_submit_button("🔒 Encerrar Sessão", use_container_width=True)
+            encerrar_no_form = st.form_submit_button("🔒 Encerrar Sessão", width="stretch")
 
     _ativar_enter_proximo_campo()
 
@@ -691,7 +690,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                     }
                     for item in linhas
                 ]
-                st.dataframe(tabela_exibicao, use_container_width=True, hide_index=True)
+                st.dataframe(tabela_exibicao, width="stretch", hide_index=True)
         except Exception as exc:
             print(f"[ERRO SUPABASE AGENDA SELECT] {exc}")
             st.error("❌ Não foi possível carregar os agendamentos.")
