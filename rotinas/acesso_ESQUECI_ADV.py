@@ -9,10 +9,57 @@ from email.utils import formataddr
 from urllib.parse import quote
 import bcrypt
 import streamlit as st
-from supabase import create_client, Client
+from supabase import Client
+
+try:
+    from rotinas.db import obter_supabase
+except ModuleNotFoundError as exc:
+    if exc.name not in ("rotinas", "rotinas.db"):
+        raise
+    from db import obter_supabase
+
+try:
+    from rotinas.validacoes import (
+        apenas_digitos,
+        identificar_credencial,
+        normalizar_espacos,
+        validar_email,
+    )
+except ModuleNotFoundError as exc:
+    if exc.name not in ("rotinas", "rotinas.validacoes"):
+        raise
+    from validacoes import (
+        apenas_digitos,
+        identificar_credencial,
+        normalizar_espacos,
+        validar_email,
+    )
+
+try:
+    from rotinas.acesso_LOG import (
+        mascarar_identificador,
+        montar_usuario_log,
+        registrar_log_evento,
+    )
+except ModuleNotFoundError:
+    try:
+        from acesso_LOG import (
+            mascarar_identificador,
+            montar_usuario_log,
+            registrar_log_evento,
+        )
+    except Exception:
+        mascarar_identificador = None
+        montar_usuario_log = None
+        registrar_log_evento = None
+except Exception:
+    mascarar_identificador = None
+    montar_usuario_log = None
+    registrar_log_evento = None
 
 
 TABELA_ADVOGADOS = "advogados"
+ROTINA_LOG = "acesso_ESQUECI_ADV"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 STATUS_ATIVO = "ATIVO"
 APP_URL_PADRAO = "https://saap-web-advogado.streamlit.app"
@@ -20,81 +67,60 @@ SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
 FUSO_BAHIA = timezone(timedelta(hours=-3))
 
-_REGEX_EMAIL = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
-UFS_VALIDAS = {
-    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
-    "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
-    "RS", "RO", "RR", "SC", "SP", "SE", "TO",
-}
 
+def _registrar_evento_log(
+    supabase: Client | None,
+    acao: str,
+    *,
+    nome: str | None = None,
+    cpf: str | None = None,
+    email: str | None = None,
+    oab: str | None = None,
+    identificador: str | None = None,
+    num_reg_alvo=None,
+    campos_alterados: list[str] | None = None,
+    info_ant: dict | None = None,
+    info_atual: dict | None = None,
+    resultado: str = "SUCESSO",
+    detalhe: str | None = None,
+) -> None:
+    if not callable(registrar_log_evento):
+        return
+    try:
+        if nome or cpf or email or oab:
+            usuario_log = (
+                montar_usuario_log(
+                    nome=nome,
+                    cpf=cpf,
+                    email=email,
+                    oab=oab,
+                    acao=acao,
+                )
+                if callable(montar_usuario_log)
+                else "ANONIMO"
+            )
+        else:
+            usuario_log = (
+                mascarar_identificador(identificador)
+                if callable(mascarar_identificador)
+                else "ANONIMO"
+            )
 
-def _normalizar_espacos(valor: str | None) -> str:
-    return " ".join(str(valor or "").split())
-
-
-def _apenas_digitos(valor: str | None) -> str:
-    return re.sub(r"\D", "", str(valor or ""))
-
-
-def _validar_cpf_digitos(digitos: str) -> bool:
-    if len(digitos) != 11 or len(set(digitos)) == 1:
-        return False
-
-    soma1 = sum(int(digitos[i]) * (10 - i) for i in range(9))
-    resto1 = (soma1 * 10) % 11
-    dv1 = 0 if resto1 == 10 else resto1
-    if dv1 != int(digitos[9]):
-        return False
-
-    soma2 = sum(int(digitos[i]) * (11 - i) for i in range(10))
-    resto2 = (soma2 * 10) % 11
-    dv2 = 0 if resto2 == 10 else resto2
-    return dv2 == int(digitos[10])
-
-
-def _validar_email(email: str) -> bool:
-    return _REGEX_EMAIL.match((email or "").strip()) is not None
-
-
-def _normalizar_e_validar_oab(oab: str) -> tuple[bool, str]:
-    limpa = re.sub(r"[^A-Za-z0-9]", "", str(oab)).upper()
-
-    m1 = re.match(r"^([A-Z]{2})(\d{1,6})([A-Z]?)$", limpa)
-    if m1:
-        uf, num, sufixo = m1.groups()
-        if uf in UFS_VALIDAS:
-            return True, f"{uf}{num}{sufixo}"
-
-    m2 = re.match(r"^(\d{1,6})([A-Z]?)([A-Z]{2})$", limpa)
-    if m2:
-        num, sufixo, uf = m2.groups()
-        if uf in UFS_VALIDAS:
-            return True, f"{uf}{num}{sufixo}"
-
-    return False, ""
-
-
-def _identificar_credencial(valor: str) -> tuple[str | None, str]:
-    texto = (valor or "").strip()
-    if not texto:
-        return None, ""
-
-    if "@" in texto:
-        email_limpo = texto.lower()
-        if _validar_email(email_limpo):
-            return "email", email_limpo
-        return None, ""
-
-    oab_valida, oab_padrao = _normalizar_e_validar_oab(texto)
-    if oab_valida:
-        return "oab", oab_padrao
-
-    if re.fullmatch(r"[\d.\-\s]+", texto):
-        cpf_limpo = _apenas_digitos(texto)
-        if _validar_cpf_digitos(cpf_limpo):
-            return "cpf", cpf_limpo
-
-    return None, ""
+        registrar_log_evento(
+            supabase_client=supabase,
+            rotina=ROTINA_LOG,
+            acao=acao,
+            usuario=usuario_log,
+            tabela_afetada=TABELA_ADVOGADOS,
+            num_reg_alvo=num_reg_alvo,
+            campos_alterados=campos_alterados,
+            info_ant=info_ant,
+            info_atual=info_atual,
+            resultado=resultado,
+            detalhe=detalhe,
+        )
+    except Exception as exc_log:
+        print(f"[AVISO LOG ESQUECI ADV] {exc_log}")
 
 
 def _validar_forca_senha(senha: str) -> bool:
@@ -146,8 +172,8 @@ def _montar_email_recuperacao(
     token: str,
     app_url: str = APP_URL_PADRAO,
 ) -> EmailMessage:
-    nome_limpo = _normalizar_espacos(nome)
-    oab_limpa = _normalizar_espacos(oab)
+    nome_limpo = normalizar_espacos(nome)
+    oab_limpa = normalizar_espacos(oab)
     nome_esc = html.escape(nome_limpo)
     oab_esc = html.escape(oab_limpa)
     token_str = str(token)
@@ -250,7 +276,7 @@ def _enviar_email_recuperacao(
     oab: str,
     token: str,
 ) -> tuple[bool, str]:
-    if not _validar_email(destinatario):
+    if not validar_email(destinatario):
         return False, "Endereço de e-mail de destino inválido."
 
     remetente, senha_app, app_url, erro_cfg = _obter_config_email()
@@ -286,23 +312,6 @@ def _enviar_email_recuperacao(
         return False, "Falha na comunicação com o servidor de e-mail."
 
 
-def obter_supabase() -> Client | None:
-    try:
-        url = str(st.secrets["SUPABASE_URL"]).strip()
-        key = str(st.secrets["SUPABASE_KEY"]).strip()
-        if not url or not key:
-            st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
-            return None
-        return create_client(url, key)
-    except KeyError:
-        st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
-        return None
-    except Exception as exc:
-        print(f"[ERRO SUPABASE INIT] {exc}")
-        st.error("❌ Falha ao conectar ao Supabase.")
-        return None
-
-
 def _priorizar_registro(registros: list[dict]) -> dict:
     prioridade = {STATUS_ATIVO: 0, STATUS_PENDENTE: 1}
     ordenados = sorted(
@@ -316,7 +325,7 @@ def _priorizar_registro(registros: list[dict]) -> dict:
 
 
 def _buscar_registros_por_login(supabase: Client, identificador_bruto: str) -> tuple[str | None, list[dict]]:
-    campo_busca, valor_busca = _identificar_credencial(identificador_bruto)
+    campo_busca, valor_busca = identificar_credencial(identificador_bruto)
     if not campo_busca:
         return None, []
     resposta = (
@@ -355,7 +364,7 @@ def _buscar_login_pendente_por_token(supabase: Client, token_url: str) -> str:
                 oab_encontrada = str(reg.get("oab") or "").strip().upper()
                 if oab_encontrada:
                     return oab_encontrada
-                cpf_encontrado = _apenas_digitos(reg.get("cpf"))
+                cpf_encontrado = apenas_digitos(reg.get("cpf"))
                 if cpf_encontrado:
                     return cpf_encontrado
         except Exception as exc:
@@ -373,6 +382,13 @@ def _gerar_e_salvar_token_recuperacao(
         return False, "❌ Informe um e-mail, OAB (ex.: BA12345) ou CPF válido.", ""
 
     if not registros:
+        _registrar_evento_log(
+            supabase,
+            acao="ESQUECI_LOGIN_NAO_ENCONTRADO",
+            identificador=identificador_bruto,
+            resultado="FALHA",
+            detalhe=f"Login não encontrado na solicitação de token (campo: {campo_busca})",
+        )
         msgs = {
             "email": "E-mail não encontrado",
             "oab": "OAB não encontrada",
@@ -383,14 +399,35 @@ def _gerar_e_salvar_token_recuperacao(
     usuario_alvo = _priorizar_registro(registros)
     status_atual = str(usuario_alvo.get("status") or "").strip().upper()
     if status_atual not in (STATUS_ATIVO, STATUS_PENDENTE):
+        _registrar_evento_log(
+            supabase,
+            acao="ESQUECI_CONTA_BLOQUEADA",
+            nome=usuario_alvo.get("nome"),
+            cpf=usuario_alvo.get("cpf"),
+            email=usuario_alvo.get("email"),
+            oab=usuario_alvo.get("oab"),
+            num_reg_alvo=usuario_alvo.get("num_reg"),
+            resultado="BLOQUEADO",
+            detalhe=f"Tentativa de recuperação de senha em cadastro com status {status_atual}",
+        )
         return False, "⚠️ Seu cadastro está inativo/bloqueado. Contate o administrador.", ""
 
     email_destino = str(usuario_alvo.get("email") or "").strip().lower()
-    if not _validar_email(email_destino):
+    if not validar_email(email_destino):
+        _registrar_evento_log(
+            supabase,
+            acao="ESQUECI_EMAIL_CADASTRO_INVALIDO",
+            nome=usuario_alvo.get("nome"),
+            cpf=usuario_alvo.get("cpf"),
+            oab=usuario_alvo.get("oab"),
+            num_reg_alvo=usuario_alvo.get("num_reg"),
+            resultado="FALHA",
+            detalhe="Cadastro sem e-mail válido para envio do token de recuperação",
+        )
         return False, "❌ Nenhum e-mail válido encontrado para este cadastro.", ""
 
-    nome_adv = _normalizar_espacos(usuario_alvo.get("nome"))
-    oab_adv = _normalizar_espacos(usuario_alvo.get("oab"))
+    nome_adv = normalizar_espacos(usuario_alvo.get("nome"))
+    oab_adv = normalizar_espacos(usuario_alvo.get("oab"))
     num_reg_alvo = usuario_alvo.get("num_reg")
     novo_token = _gerar_token()
 
@@ -401,6 +438,17 @@ def _gerar_e_salvar_token_recuperacao(
         token=novo_token,
     )
     if not enviado_ok:
+        _registrar_evento_log(
+            supabase,
+            acao="ESQUECI_TOKEN_EMAIL_FALHA",
+            nome=nome_adv,
+            cpf=usuario_alvo.get("cpf"),
+            email=email_destino,
+            oab=oab_adv,
+            num_reg_alvo=num_reg_alvo,
+            resultado="FALHA",
+            detalhe="Falha ao enviar e-mail com token de recuperação",
+        )
         return False, f"❌ Não foi possível enviar o e-mail com o token: {erro_email}", ""
 
     res_update = (
@@ -410,7 +458,33 @@ def _gerar_e_salvar_token_recuperacao(
         .execute()
     )
     if not res_update.data:
+        _registrar_evento_log(
+            supabase,
+            acao="ESQUECI_TOKEN_DB_FALHA",
+            nome=nome_adv,
+            cpf=usuario_alvo.get("cpf"),
+            email=email_destino,
+            oab=oab_adv,
+            num_reg_alvo=num_reg_alvo,
+            resultado="FALHA",
+            detalhe="E-mail enviado, mas não foi possível salvar o token de recuperação no banco",
+        )
         return False, "❌ Não foi possível salvar o token de recuperação no banco de dados.", ""
+
+    _registrar_evento_log(
+        supabase,
+        acao="ESQUECI_TOKEN_ENVIADO",
+        nome=nome_adv,
+        cpf=usuario_alvo.get("cpf"),
+        email=email_destino,
+        oab=oab_adv,
+        num_reg_alvo=num_reg_alvo,
+        campos_alterados=["token", "status"],
+        info_ant={"status": status_atual, "token": None},
+        info_atual={"status": STATUS_PENDENTE, "token": novo_token},
+        resultado="SUCESSO",
+        detalhe="Token de recuperação gerado, enviado por e-mail e salvo no banco",
+    )
 
     st.session_state.pop("usuario_logado", None)
     st.session_state.pop("ultimo_agendamento", None)
@@ -635,6 +709,13 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
 
             except Exception as exc:
                 print(f"[ERRO ESQUECI SOLICITAR SUPABASE] {exc}")
+                _registrar_evento_log(
+                    supabase,
+                    acao="ESQUECI_TOKEN_ENVIADO",
+                    identificador=identificador_bruto,
+                    resultado="FALHA",
+                    detalhe=f"Erro ao processar solicitação de token ({type(exc).__name__})",
+                )
                 st.error(
                     "❌ Erro ao processar a solicitação. Tente novamente ou contate o administrador."
                 )
@@ -744,6 +825,13 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                 st.rerun()
             except Exception as exc:
                 print(f"[ERRO ENVIAR TOKEN ETAPA 2] {exc}")
+                _registrar_evento_log(
+                    supabase,
+                    acao="ESQUECI_TOKEN_ENVIADO",
+                    identificador=login_alvo,
+                    resultado="FALHA",
+                    detalhe=f"Erro ao gerar/enviar token na etapa 2 ({type(exc).__name__})",
+                )
                 st.error("❌ Erro ao gerar e enviar o token. Tente novamente.")
             return
 
@@ -751,7 +839,7 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
             return
 
         erros = []
-        campo_busca, _ = _identificar_credencial(login_alvo)
+        campo_busca, _ = identificar_credencial(login_alvo)
         if not login_alvo:
             erros.append("O campo **Login (E-mail, OAB ou CPF)** é obrigatório.")
         elif not campo_busca:
@@ -780,6 +868,13 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
         try:
             _, registros = _buscar_registros_por_login(supabase, login_alvo)
             if not registros:
+                _registrar_evento_log(
+                    supabase,
+                    acao="ESQUECI_REDEFINIR_LOGIN_NAO_ENCONTRADO",
+                    identificador=login_alvo,
+                    resultado="FALHA",
+                    detalhe="Login não encontrado na etapa de redefinição de senha",
+                )
                 st.error("❌ Login não encontrado na base de advogados cadastrados.")
                 return
 
@@ -797,6 +892,13 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                     break
 
             if not registro_valido:
+                _registrar_evento_log(
+                    supabase,
+                    acao="ESQUECI_TOKEN_INVALIDO",
+                    identificador=login_alvo,
+                    resultado="FALHA",
+                    detalhe="Token inválido, não salvo ou já utilizado na redefinição de senha",
+                )
                 st.error(
                     "❌ Token inválido, não salvo ou já utilizado. "
                     "Clique em **Enviar Token por E-mail para Mudar Senha** para gerar um novo."
@@ -804,6 +906,7 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                 return
 
             num_reg_alvo = registro_valido.get("num_reg")
+            status_anterior = str(registro_valido.get("status") or "").strip().upper()
             res_update = (
                 supabase.table(TABELA_ADVOGADOS)
                 .update(
@@ -817,11 +920,37 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                 .execute()
             )
             if not res_update.data:
+                _registrar_evento_log(
+                    supabase,
+                    acao="ESQUECI_SENHA_REDEFINIDA",
+                    nome=registro_valido.get("nome"),
+                    cpf=registro_valido.get("cpf"),
+                    email=registro_valido.get("email"),
+                    oab=registro_valido.get("oab"),
+                    num_reg_alvo=num_reg_alvo,
+                    resultado="FALHA",
+                    detalhe="UPDATE de redefinição de senha não retornou registros",
+                )
                 st.error(
                     "❌ Não foi possível atualizar a senha no banco de dados. "
                     "Tente novamente ou contate o administrador."
                 )
                 return
+
+            _registrar_evento_log(
+                supabase,
+                acao="ESQUECI_SENHA_REDEFINIDA",
+                nome=registro_valido.get("nome"),
+                cpf=registro_valido.get("cpf"),
+                email=registro_valido.get("email"),
+                oab=registro_valido.get("oab"),
+                num_reg_alvo=num_reg_alvo,
+                campos_alterados=["senha", "status", "token"],
+                info_ant={"senha": "[HASH_PROTEGIDO]", "status": status_anterior, "token": "[PRESENTE]"},
+                info_atual={"senha": "[REDEFINIDA]", "status": STATUS_ATIVO, "token": None},
+                resultado="SUCESSO",
+                detalhe="Senha redefinida com sucesso via token de recuperação",
+            )
 
             st.session_state.pop("esqueci_login_alvo", None)
             st.session_state.pop("esqueci_token_gerado", None)
@@ -834,6 +963,13 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
 
         except Exception as exc:
             print(f"[ERRO ESQUECI REDEFINIR SUPABASE] {exc}")
+            _registrar_evento_log(
+                supabase,
+                acao="ESQUECI_SENHA_REDEFINIDA",
+                identificador=login_alvo,
+                resultado="FALHA",
+                detalhe=f"Erro ao atualizar senha no banco ({type(exc).__name__})",
+            )
             st.error(
                 "❌ Erro ao atualizar a senha no Supabase. "
                 "Tente novamente ou contate o administrador."

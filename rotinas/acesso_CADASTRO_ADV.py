@@ -12,65 +12,85 @@ from urllib.parse import quote
 import streamlit as st
 from supabase import Client
 
+try:
+    from rotinas.validacoes import (
+        apenas_digitos,
+        normalizar_e_validar_oab,
+        validar_cpf,
+        validar_email,
+    )
+except ModuleNotFoundError as exc:
+    if exc.name not in ("rotinas", "rotinas.validacoes"):
+        raise
+    from validacoes import (
+        apenas_digitos,
+        normalizar_e_validar_oab,
+        validar_cpf,
+        validar_email,
+    )
+
+try:
+    from rotinas.acesso_LOG import montar_usuario_log, registrar_log_evento
+except ModuleNotFoundError:
+    try:
+        from acesso_LOG import montar_usuario_log, registrar_log_evento
+    except Exception:
+        montar_usuario_log = None
+        registrar_log_evento = None
+except Exception:
+    montar_usuario_log = None
+    registrar_log_evento = None
+
 
 TABELA_ADVOGADOS = "advogados"
-UFS_VALIDAS = {
-    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
-    "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
-    "RS", "RO", "RR", "SC", "SP", "SE", "TO",
-}
-
+ROTINA_LOG = "acesso_CADASTRO_ADV"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 APP_URL_PADRAO = "https://saap-web-advogado.streamlit.app"
-_REGEX_EMAIL = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
 
 
-def _apenas_digitos(valor: str) -> str:
-    return re.sub(r"\D", "", valor or "")
-
-
-def _validar_cpf(cpf: str) -> bool:
-    digitos = _apenas_digitos(cpf)
-    if len(digitos) != 11 or digitos == digitos[0] * 11:
-        return False
-
-    soma1 = sum(int(digitos[i]) * (10 - i) for i in range(9))
-    d1 = (soma1 * 10) % 11
-    d1 = 0 if d1 == 10 else d1
-
-    soma2 = sum(int(digitos[i]) * (11 - i) for i in range(10))
-    d2 = (soma2 * 10) % 11
-    d2 = 0 if d2 == 10 else d2
-
-    return digitos[-2:] == f"{d1}{d2}"
-
-
-def _normalizar_e_validar_oab(oab: str):
-    """
-    Aceita formatos como: BA12345, BA-12345, 12.345/BA, BA12345S
-    Retorna (valido: bool, oab_padronizada: str)
-    """
-    limpa = re.sub(r"[^A-Za-z0-9]", "", str(oab)).upper()
-
-    # Caso 1: UF no início -> ex: BA12345 ou BA12345S
-    m1 = re.match(r"^([A-Z]{2})(\d{1,6})([A-Z]?)$", limpa)
-    if m1:
-        uf, num, sufixo = m1.groups()
-        if uf in UFS_VALIDAS:
-            return True, f"{uf}{num}{sufixo}"
-
-    # Caso 2: UF no final -> ex: 12345BA ou 12345SBA
-    m2 = re.match(r"^(\d{1,6})([A-Z]?)([A-Z]{2})$", limpa)
-    if m2:
-        num, sufixo, uf = m2.groups()
-        if uf in UFS_VALIDAS:
-            return True, f"{uf}{num}{sufixo}"
-
-    return False, ""
-
-
-def _validar_email(email: str) -> bool:
-    return _REGEX_EMAIL.fullmatch(email or "") is not None
+def _registrar_evento_log(
+    supabase: Client | None,
+    acao: str,
+    nome: str | None = None,
+    cpf: str | None = None,
+    email: str | None = None,
+    oab: str | None = None,
+    *,
+    num_reg_alvo=None,
+    campos_alterados: list[str] | None = None,
+    info_atual: dict | None = None,
+    resultado: str = "SUCESSO",
+    detalhe: str | None = None,
+) -> None:
+    if not callable(registrar_log_evento):
+        return
+    try:
+        usuario_log = (
+            montar_usuario_log(
+                nome=nome,
+                cpf=cpf,
+                email=email,
+                oab=oab,
+                acao=acao,
+            )
+            if callable(montar_usuario_log)
+            else "ANONIMO"
+        )
+        registrar_log_evento(
+            supabase_client=supabase,
+            rotina=ROTINA_LOG,
+            acao=acao,
+            usuario=usuario_log,
+            tabela_afetada=TABELA_ADVOGADOS,
+            num_reg_alvo=num_reg_alvo,
+            campos_alterados=campos_alterados,
+            info_ant=None,
+            info_atual=info_atual,
+            resultado=resultado,
+            detalhe=detalhe,
+        )
+    except Exception as exc_log:
+        print(f"[AVISO LOG CADASTRO ADV] {exc_log}")
 
 
 def _validar_forca_senha(senha: str) -> bool:
@@ -506,9 +526,9 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
         return
 
     nome_limpo = " ".join(nome_completo.strip().split())
-    oab_valida, oab_padrao = _normalizar_e_validar_oab(oab_input)
-    cpf_limpo = _apenas_digitos(cpf)
-    telefone_limpo = _apenas_digitos(telefone)
+    oab_valida, oab_padrao = normalizar_e_validar_oab(oab_input)
+    cpf_limpo = apenas_digitos(cpf)
+    telefone_limpo = apenas_digitos(telefone)
     email_limpo = email.strip().lower()
     confirmar_email_limpo = confirmar_email.strip().lower()
 
@@ -524,7 +544,7 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
 
     if not cpf_limpo:
         erros.append("O campo **CPF** é obrigatório.")
-    elif len(cpf_limpo) != 11 or not _validar_cpf(cpf_limpo):
+    elif len(cpf_limpo) != 11 or not validar_cpf(cpf_limpo):
         erros.append("O **CPF** informado é inválido. Confira os 11 dígitos.")
 
     if not telefone_limpo:
@@ -534,7 +554,7 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
 
     if not email_limpo:
         erros.append("O campo **E-mail profissional** é obrigatório.")
-    elif not _validar_email(email_limpo):
+    elif not validar_email(email_limpo):
         erros.append("Informe um **E-mail profissional** válido.")
 
     if not confirmar_email_limpo:
@@ -597,12 +617,33 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     except Exception as exc:
         msg_erro = str(exc)
         if "23505" in msg_erro or "duplicate key" in msg_erro.lower():
+            _registrar_evento_log(
+                supabase_client,
+                acao="CADASTRO_ADV_DUPLICADO",
+                nome=nome_limpo,
+                cpf=cpf_limpo,
+                email=email_limpo,
+                oab=oab_padrao,
+                info_atual={"oab": oab_padrao, "email": email_limpo, "cpf": cpf_limpo},
+                resultado="BLOQUEADO",
+                detalhe="Tentativa de cadastro com dado único já existente (23505)",
+            )
             st.warning(
                 "⚠️ Já existe um cadastro registrado com um dos dados únicos informados "
                 "(verifique CPF, OAB ou e-mail)."
             )
             return
         print(f"[ERRO SUPABASE INSERT] {exc}")
+        _registrar_evento_log(
+            supabase_client,
+            acao="CADASTRO_ADV",
+            nome=nome_limpo,
+            cpf=cpf_limpo,
+            email=email_limpo,
+            oab=oab_padrao,
+            resultado="FALHA",
+            detalhe=f"Erro ao inserir cadastro ({type(exc).__name__})",
+        )
         st.error("❌ Falha ao salvar no Supabase. Tente novamente ou contate o administrador.")
         return
 
@@ -616,6 +657,19 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     ref_num = f" (nº **{num_gerado}**)" if num_gerado is not None else ""
 
     if email_enviado:
+        _registrar_evento_log(
+            supabase_client,
+            acao="CADASTRO_ADV",
+            nome=nome_limpo,
+            cpf=cpf_limpo,
+            email=email_limpo,
+            oab=oab_padrao,
+            num_reg_alvo=num_gerado,
+            campos_alterados=list(payload.keys()),
+            info_atual=payload,
+            resultado="SUCESSO",
+            detalhe="Cadastro salvo e e-mail de ativação enviado",
+        )
         st.success(
             f"✅ **As informações foram salvas com sucesso{ref_num}!**\n\n"
             f"📧 Foi enviado um e-mail para **{email_limpo}** com o **código (token) para ativação de acesso** "
@@ -631,12 +685,34 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
             token_gravado=token_gravado,
         )
         if revertido:
+            _registrar_evento_log(
+                supabase_client,
+                acao="CADASTRO_ADV_ROLLBACK",
+                nome=nome_limpo,
+                cpf=cpf_limpo,
+                email=email_limpo,
+                oab=oab_padrao,
+                num_reg_alvo=num_gerado,
+                resultado="FALHA",
+                detalhe="Falha no envio do e-mail de ativação; registro temporário removido automaticamente",
+            )
             st.error(
                 f"❌ **Não foi possível enviar o e-mail** com o código de ativação para `{email_limpo}`.\n\n"
                 f"Detalhe: {erro_email}\n\n"
                 "O registro temporário foi **removido automaticamente** para que você possa tentar novamente."
             )
         else:
+            _registrar_evento_log(
+                supabase_client,
+                acao="CADASTRO_ADV_EMAIL_FALHA",
+                nome=nome_limpo,
+                cpf=cpf_limpo,
+                email=email_limpo,
+                oab=oab_padrao,
+                num_reg_alvo=num_gerado,
+                resultado="FALHA",
+                detalhe="Falha no envio do e-mail de ativação; registro permaneceu PENDENTE_CONFIRMACAO",
+            )
             st.warning(
                 f"⚠️ **As informações foram salvas com sucesso no banco{ref_num}**, "
                 f"mas **não foi possível enviar o e-mail** com o código de ativação para `{email_limpo}`.\n\n"

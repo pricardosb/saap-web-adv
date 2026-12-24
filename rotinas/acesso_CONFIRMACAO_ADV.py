@@ -1,36 +1,77 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
-import re
 import bcrypt
 import secrets
 import streamlit as st
-from supabase import create_client, Client
+from supabase import Client
+
+try:
+    from rotinas.db import obter_supabase
+except ModuleNotFoundError as exc:
+    if exc.name not in ("rotinas", "rotinas.db"):
+        raise
+    from db import obter_supabase
+
+try:
+    from rotinas.validacoes import validar_email
+except ModuleNotFoundError as exc:
+    if exc.name not in ("rotinas", "rotinas.validacoes"):
+        raise
+    from validacoes import validar_email
+
+try:
+    from rotinas.acesso_LOG import mascarar_identificador, registrar_log_evento
+except ModuleNotFoundError:
+    try:
+        from acesso_LOG import mascarar_identificador, registrar_log_evento
+    except Exception:
+        mascarar_identificador = None
+        registrar_log_evento = None
+except Exception:
+    mascarar_identificador = None
+    registrar_log_evento = None
 
 
 TABELA_ADVOGADOS = "advogados"
+ROTINA_LOG = "acesso_CONFIRMACAO_ADV"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 STATUS_ATIVO = "ATIVO"
-_REGEX_EMAIL = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 
 
-def _validar_email(email: str) -> bool:
-    return _REGEX_EMAIL.match(email or "") is not None
-
-
-def obter_supabase() -> Client | None:
+def _registrar_evento_log(
+    supabase: Client | None,
+    acao: str,
+    email_alvo: str | None = None,
+    *,
+    num_reg_alvo=None,
+    campos_alterados: list[str] | None = None,
+    info_ant: dict | None = None,
+    info_atual: dict | None = None,
+    resultado: str = "SUCESSO",
+    detalhe: str | None = None,
+) -> None:
+    if not callable(registrar_log_evento):
+        return
     try:
-        url = str(st.secrets["SUPABASE_URL"]).strip()
-        key = str(st.secrets["SUPABASE_KEY"]).strip()
-        if not url or not key:
-            st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
-            return None
-        return create_client(url, key)
-    except KeyError:
-        st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
-        return None
-    except Exception as exc:
-        print(f"[ERRO SUPABASE INIT] {exc}")
-        st.error("❌ Falha ao conectar ao Supabase.")
-        return None
+        usuario_log = (
+            mascarar_identificador(email_alvo)
+            if callable(mascarar_identificador)
+            else "ANONIMO"
+        )
+        registrar_log_evento(
+            supabase_client=supabase,
+            rotina=ROTINA_LOG,
+            acao=acao,
+            usuario=usuario_log,
+            tabela_afetada=TABELA_ADVOGADOS,
+            num_reg_alvo=num_reg_alvo,
+            campos_alterados=campos_alterados,
+            info_ant=info_ant,
+            info_atual=info_atual,
+            resultado=resultado,
+            detalhe=detalhe,
+        )
+    except Exception as exc_log:
+        print(f"[AVISO LOG CONFIRMACAO ADV] {exc_log}")
 
 
 def _verificar_senha(senha_digitada: str, senha_hash: str) -> bool:
@@ -261,7 +302,7 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
         st.error("❌ Preencha o e-mail, o token de ativação e a senha cadastrada.")
         return
 
-    if not _validar_email(email_alvo):
+    if not validar_email(email_alvo):
         st.error("❌ Informe um e-mail cadastrado válido.")
         return
 
@@ -285,6 +326,13 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
         registros = resposta.data if resposta.data else []
 
         if not registros:
+            _registrar_evento_log(
+                supabase,
+                acao="CONFIRMACAO_EMAIL_NAO_ENCONTRADO",
+                email_alvo=email_alvo,
+                resultado="FALHA",
+                detalhe="E-mail não localizado na confirmação de token",
+            )
             st.error("❌ E-mail não encontrado na base de advogados cadastrados.")
             return
 
@@ -309,11 +357,25 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
                 str(reg.get("status") or "").strip().upper() == STATUS_ATIVO
                 for reg in registros
             ):
+                _registrar_evento_log(
+                    supabase,
+                    acao="CONFIRMACAO_JA_ATIVO",
+                    email_alvo=email_alvo,
+                    resultado="BLOQUEADO",
+                    detalhe="Tentativa de ativação em cadastro já ATIVO",
+                )
                 st.info(
                     "ℹ️ Este cadastro já está **ATIVO**. "
                     "Você já pode acessar o sistema normalmente pela opção **AGENDAMENTO**."
                 )
             else:
+                _registrar_evento_log(
+                    supabase,
+                    acao="CONFIRMACAO_TOKEN_INVALIDO",
+                    email_alvo=email_alvo,
+                    resultado="FALHA",
+                    detalhe="Token de ativação inválido ou já utilizado",
+                )
                 st.error(
                     "❌ Token de ativação inválido ou já utilizado. "
                     "Verifique o código recebido em seu e-mail."
@@ -328,6 +390,14 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
                 break
 
         if not registro_valido:
+            _registrar_evento_log(
+                supabase,
+                acao="CONFIRMACAO_SENHA_INVALIDA",
+                email_alvo=email_alvo,
+                num_reg_alvo=correspondencias_token[0].get("num_reg"),
+                resultado="FALHA",
+                detalhe="Senha incorreta na confirmação de ativação",
+            )
             st.error("❌ Senha incorreta. Informe a mesma senha definida no cadastro.")
             return
 
@@ -344,11 +414,31 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
             .execute()
         )
         if not res_update.data:
+            _registrar_evento_log(
+                supabase,
+                acao="CONFIRMACAO_ADV",
+                email_alvo=email_alvo,
+                num_reg_alvo=num_reg_alvo,
+                resultado="FALHA",
+                detalhe="UPDATE de ativação não retornou registros",
+            )
             st.error(
                 "❌ Não foi possível concluir a ativação no banco de dados. "
                 "Tente novamente ou contate o administrador."
             )
             return
+
+        _registrar_evento_log(
+            supabase,
+            acao="CONFIRMACAO_ADV",
+            email_alvo=email_alvo,
+            num_reg_alvo=num_reg_alvo,
+            campos_alterados=["status", "token"],
+            info_ant={"status": STATUS_PENDENTE, "token": "[PRESENTE]"},
+            info_atual={"status": STATUS_ATIVO, "token": None},
+            resultado="SUCESSO",
+            detalhe="Cadastro confirmado e ativado via token e senha",
+        )
 
         st.session_state["ativacao_concluida"] = True
         st.session_state["ultimo_token_ativado"] = token_alvo
@@ -358,6 +448,13 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
 
     except Exception as exc:
         print(f"[ERRO CONFIRMACAO SUPABASE] {exc}")
+        _registrar_evento_log(
+            supabase,
+            acao="CONFIRMACAO_ADV",
+            email_alvo=email_alvo,
+            resultado="FALHA",
+            detalhe=f"Erro ao confirmar cadastro ({type(exc).__name__})",
+        )
         st.error(
             "❌ Erro ao confirmar o cadastro no Supabase. "
             "Tente novamente ou contate o administrador."

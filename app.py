@@ -1,4 +1,5 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
+import inspect
 import sys
 import time
 import importlib
@@ -34,8 +35,12 @@ def _carregar_rotina(nome_modulo: str):
     for candidato in (f"rotinas.{nome_modulo}", nome_modulo):
         try:
             return importlib.import_module(candidato)
-        except ModuleNotFoundError:
-            continue
+        except ModuleNotFoundError as exc:
+            if exc.name in ("rotinas", candidato, nome_modulo):
+                continue
+            ROTINAS_COM_ERRO.add(nome_modulo)
+            print(f"[ERRO DEPENDENCIA ROTINA] {candidato}: {exc}")
+            return None
         except Exception as exc:
             ROTINAS_COM_ERRO.add(nome_modulo)
             print(f"[ERRO IMPORT ROTINA] {candidato}: {exc}")
@@ -45,6 +50,7 @@ def _carregar_rotina(nome_modulo: str):
     return None
 
 
+acesso_LOG = _carregar_rotina("acesso_LOG")
 acesso_CADASTRO_ADV = _carregar_rotina("acesso_CADASTRO_ADV")
 acesso_CONFIRMACAO_ADV = _carregar_rotina("acesso_CONFIRMACAO_ADV")
 acesso_ALTERACAO_ADV = _carregar_rotina("acesso_ALTERACAO_ADV")
@@ -102,6 +108,60 @@ def obter_supabase() -> Client | None:
         return None
 
 
+def _obter_supabase_para_log() -> Client | None:
+    try:
+        url = str(st.secrets["SUPABASE_URL"]).strip()
+        key = str(st.secrets["SUPABASE_KEY"]).strip()
+        if not url or not key:
+            return None
+        return _criar_cliente_supabase(url, key)
+    except Exception:
+        return None
+
+
+def _registrar_log_app(
+    acao: str,
+    usuario_dict: dict | None = None,
+    *,
+    resultado: str = "SUCESSO",
+    detalhe: str | None = None,
+    info_atual: dict | None = None,
+    tabela_afetada: str = "advogados",
+    supabase_client: Client | None = None,
+) -> None:
+    if acesso_LOG is None or not callable(getattr(acesso_LOG, "registrar_log_evento", None)):
+        return
+    try:
+        client = supabase_client if supabase_client is not None else _obter_supabase_para_log()
+        if client is None:
+            return
+        dados = usuario_dict if isinstance(usuario_dict, dict) else {}
+        montar_fn = getattr(acesso_LOG, "montar_usuario_log", None)
+        if callable(montar_fn):
+            usuario_str = montar_fn(
+                nome=dados.get("nome"),
+                cpf=dados.get("cpf"),
+                email=dados.get("email"),
+                oab=dados.get("oab"),
+                acao=acao,
+            )
+        else:
+            usuario_str = str(dados.get("nome") or "ANONIMO")
+        acesso_LOG.registrar_log_evento(
+            supabase_client=client,
+            rotina="app",
+            acao=acao,
+            usuario=usuario_str,
+            tabela_afetada=tabela_afetada,
+            num_reg_alvo=dados.get("num_reg"),
+            info_atual=info_atual,
+            resultado=resultado,
+            detalhe=detalhe,
+        )
+    except Exception as exc:
+        print(f"[ERRO LOG APP] {type(exc).__name__}: {exc}")
+
+
 def _limpar_sessao_local() -> None:
     st.session_state["usuario_logado"] = None
     for chave in (
@@ -109,6 +169,7 @@ def _limpar_sessao_local() -> None:
         "agenda_data_exibida",
         "login_tentativas_falhas",
         "login_bloqueio_expira",
+        "login_bloqueio_contexto",
         "etapa_cpf_exclusao",
         "chk_alterar_senha_adv",
         "esqueci_etapa",
@@ -131,7 +192,36 @@ def realizar_navegacao(destino: str) -> None:
     st.rerun()
 
 
-def _executar_rotina(modulo, nomes_funcoes: tuple[str, ...], mensagem_erro: str, exige_supabase: bool = True) -> None:
+def _chamar_com_supabase(fn, supabase_client: Client):
+    try:
+        sig = inspect.signature(fn)
+    except (ValueError, TypeError):
+        return fn(supabase_client)
+
+    params = sig.parameters
+    if "supabase_client" in params:
+        return fn(supabase_client=supabase_client)
+
+    aceita_posicional = any(
+        p.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.VAR_POSITIONAL,
+        )
+        for p in params.values()
+    )
+    if aceita_posicional:
+        return fn(supabase_client)
+    return fn()
+
+
+def _executar_rotina(
+    modulo,
+    nomes_funcoes: tuple[str, ...],
+    mensagem_erro: str,
+    exige_supabase: bool = True,
+) -> None:
+    pagina_log = str(st.session_state.get("pagina") or "desconhecida")
     fn = None
     if modulo is not None:
         for nome_fn in nomes_funcoes:
@@ -148,25 +238,33 @@ def _executar_rotina(modulo, nomes_funcoes: tuple[str, ...], mensagem_erro: str,
         try:
             fn()
         except Exception as exc:
-            print(f"[ERRO ROTINA {st.session_state.get('pagina')}]: {exc}")
+            print(f"[ERRO ROTINA {pagina_log}]: {exc}")
+            _registrar_log_app(
+                acao="ERRO_ROTINA",
+                usuario_dict=st.session_state.get("usuario_logado"),
+                resultado="FALHA",
+                info_atual={"pagina": pagina_log, "erro_tipo": type(exc).__name__},
+                detalhe=f"Erro ao executar rotina {pagina_log} ({type(exc).__name__})",
+            )
             st.error(f"❌ {mensagem_erro}")
         return
 
     supabase_client = obter_supabase()
     if not supabase_client:
-        st.error("❌ Falha na conexão com o Supabase.")
         return
 
     try:
-        fn(supabase_client)
-    except TypeError:
-        try:
-            fn()
-        except Exception as exc:
-            print(f"[ERRO ROTINA {st.session_state.get('pagina')}]: {exc}")
-            st.error(f"❌ {mensagem_erro}")
+        _chamar_com_supabase(fn, supabase_client)
     except Exception as exc:
-        print(f"[ERRO ROTINA {st.session_state.get('pagina')}]: {exc}")
+        print(f"[ERRO ROTINA {pagina_log}]: {exc}")
+        _registrar_log_app(
+            acao="ERRO_ROTINA",
+            usuario_dict=st.session_state.get("usuario_logado"),
+            resultado="FALHA",
+            info_atual={"pagina": pagina_log, "erro_tipo": type(exc).__name__},
+            detalhe=f"Erro ao executar rotina {pagina_log} ({type(exc).__name__})",
+            supabase_client=supabase_client,
+        )
         st.error(f"❌ {mensagem_erro}")
 
 
@@ -197,255 +295,44 @@ def _tentar_fechar_aba() -> None:
     )
 
 
-BAHIA_FLAG_SVG = (
-    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 600'>"
-    "<rect width='900' height='600' fill='%23ffffff'/>"
-    "<rect y='150' width='900' height='150' fill='%23c8102e'/>"
-    "<rect y='450' width='900' height='150' fill='%23c8102e'/>"
-    "<rect width='300' height='300' fill='%23002b7f'/>"
-    "<polygon points='150,60 225,225 75,225' fill='%23ffffff'/>"
-    "</svg>"
-)
+@st.cache_data(show_spinner=False)
+def _ler_texto_css(caminho_css: str, mtime: float) -> str:
+    return Path(caminho_css).read_text(encoding="utf-8")
 
-st.markdown(
-    f"""
-<style>
-    div.block-container {{ padding-top: 1.5rem !important; padding-bottom: 1rem !important; }}
-    header[data-testid="stHeader"] {{ height: 0px !important; display: none !important; }}
-    .stApp {{
-        background-image: linear-gradient(rgba(255, 255, 255, 0.90), rgba(255, 255, 255, 0.90)), url("{BAHIA_FLAG_SVG}") !important;
-        background-repeat: repeat !important;
-        background-position: top left !important;
-        background-size: 300px 200px !important;
-        background-attachment: fixed !important;
-    }}
-    [data-testid="stAppViewContainer"], [data-testid="stMain"], .main {{ background: transparent !important; }}
 
-    div.element-container:has(.saap-menu-btn-marker),
-    [data-testid="stElementContainer"]:has(.saap-menu-btn-marker),
-    div.element-container:has(.btn-voltar-fixo),
-    [data-testid="stElementContainer"]:has(.btn-voltar-fixo),
-    div.element-container:has(.saap-menu-popover-marker),
-    [data-testid="stElementContainer"]:has(.saap-menu-popover-marker) {{
-        display: none !important;
-        height: 0 !important;
-        margin: 0 !important;
-        padding: 0 !important;
-    }}
+def _carregar_css(nome_arquivo: str = "styles.css") -> None:
+    caminho_css = ROOT_DIR / "assets" / nome_arquivo
+    if not caminho_css.is_file():
+        print(f"[AVISO CSS NAO ENCONTRADO] {caminho_css}")
+        return
+    try:
+        css = _ler_texto_css(str(caminho_css), caminho_css.stat().st_mtime)
+        st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+    except Exception as exc:
+        print(f"[ERRO AO CARREGAR CSS] {caminho_css}: {exc}")
 
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) > [data-testid="stVerticalBlock"],
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) > div > [data-testid="stVerticalBlock"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) > [data-testid="stVerticalBlock"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) > div > [data-testid="stVerticalBlock"] {{
-        gap: 0 !important;
-        margin: 0 !important;
-        padding-top: 0 !important;
-        padding-bottom: 0 !important;
-    }}
 
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"],
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stPopover,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"],
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] > div,
-    [data-testid="column"]:has(.saap-menu-btn-marker) div.stButton,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stButton"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) div.stPopover,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] > div {{
-        width: 100% !important;
-        display: block !important;
-        margin: 0 !important;
-        padding: 0 !important;
-    }}
-
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"] {{
-        box-sizing: border-box !important;
-        position: relative !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        width: 100% !important;
-        height: 56px !important;
-        min-height: 56px !important;
-        max-height: 56px !important;
-        margin: 0 !important;
-        padding: 0 2.2rem !important;
-        border-radius: 8px !important;
-        border: 2px solid #CE1126 !important;
-        background-color: #FFFFFF !important;
-        color: #CE1126 !important;
-        font-weight: 700 !important;
-        font-size: 16px !important;
-        line-height: 1.2 !important;
-        letter-spacing: 0.3px !important;
-        text-align: center !important;
-        box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08) !important;
-        transition: all 0.25s ease-in-out !important;
-        outline: none !important;
-        cursor: pointer !important;
-    }}
-
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button [data-testid="stMarkdownContainer"],
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"],
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button p,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button p,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button span:not([data-testid="stIconMaterial"]),
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button span:not([data-testid="stIconMaterial"]),
-    [data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button [data-testid="stMarkdownContainer"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button p,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button p,
-    [data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button span:not([data-testid="stIconMaterial"]),
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button span:not([data-testid="stIconMaterial"]) {{
-        margin: 0 !important;
-        padding: 0 !important;
-        font-size: 16px !important;
-        font-weight: 700 !important;
-        line-height: 1.2 !important;
-        color: inherit !important;
-        text-align: center !important;
-        width: auto !important;
-    }}
-
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button > :not([data-testid="stMarkdownContainer"]):not(:has([data-testid="stMarkdownContainer"])),
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ svg,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ [data-testid="stIconMaterial"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button > :not([data-testid="stMarkdownContainer"]):not(:has([data-testid="stMarkdownContainer"])),
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ svg,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ [data-testid="stIconMaterial"] {{
-        position: absolute !important;
-        right: 14px !important;
-        top: 50% !important;
-        transform: translateY(-50%) !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        color: inherit !important;
-        pointer-events: none !important;
-    }}
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button svg,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button svg {{
-        color: inherit !important;
-        width: 18px !important;
-        height: 18px !important;
-        flex-shrink: 0 !important;
-    }}
-
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button:hover,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button:hover,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button:hover,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"]:hover,
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button[aria-expanded="true"],
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"][aria-expanded="true"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button:hover,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button:hover,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button:hover,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"]:hover,
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button[aria-expanded="true"],
-    [data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"][aria-expanded="true"] {{
-        background-color: #002B7F !important;
-        border-color: #002B7F !important;
-        color: #FFFFFF !important;
-        transform: translateY(-2px) !important;
-    }}
-
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) button:focus,
-    [data-testid="column"]:has(.saap-menu-btn-marker) button:focus {{
-        outline: none !important;
-        box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12) !important;
-    }}
-    [data-testid="stColumn"]:has(.saap-menu-btn-marker) button:focus-visible,
-    [data-testid="column"]:has(.saap-menu-btn-marker) button:focus-visible {{
-        outline: none !important;
-        box-shadow: 0 0 0 3px rgba(0, 43, 127, 0.25), 0 4px 10px rgba(0, 0, 0, 0.12) !important;
-    }}
-
-    body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) {{
-        padding: 0.4rem !important;
-        min-width: 240px !important;
-        border-radius: 8px !important;
-        border: 1px solid #ddd !important;
-        box-shadow: 0 8px 16px rgba(0, 0, 0, 0.16) !important;
-    }}
-    body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) div.stButton > button {{
-        box-sizing: border-box !important;
-        width: 100% !important;
-        height: auto !important;
-        min-height: 42px !important;
-        max-height: none !important;
-        justify-content: flex-start !important;
-        text-align: left !important;
-        background-color: #FFFFFF !important;
-        color: #002B7F !important;
-        border: none !important;
-        border-bottom: 1px solid #f0f0f0 !important;
-        border-radius: 6px !important;
-        font-weight: 600 !important;
-        font-size: 14px !important;
-        padding: 0.55rem 0.9rem !important;
-        box-shadow: none !important;
-        transform: none !important;
-        transition: background-color 0.2s, color 0.2s !important;
-    }}
-    body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) div.stButton > button p,
-    body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) div.stButton > button span {{
-        font-size: 14px !important;
-        font-weight: 600 !important;
-        color: inherit !important;
-        text-align: left !important;
-        margin: 0 !important;
-    }}
-    body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) div.stButton > button:hover {{
-        background-color: #002B7F !important;
-        color: #FFFFFF !important;
-        transform: none !important;
-    }}
-
-    div.element-container:has(.btn-voltar-fixo) + div.element-container button,
-    [data-testid="stElementContainer"]:has(.btn-voltar-fixo) + [data-testid="stElementContainer"] button {{
-        position: fixed !important;
-        top: 20px !important;
-        left: 20px !important;
-        right: auto !important;
-        z-index: 999 !important;
-        width: auto !important;
-        height: 46px !important;
-        padding: 0 1.2rem !important;
-        background-color: #CE1126 !important;
-        border: 2px solid #FFFFFF !important;
-        color: #FFFFFF !important;
-        border-radius: 8px !important;
-        font-weight: 700 !important;
-        font-size: 14px !important;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
-        transition: all 0.25s ease-in-out !important;
-    }}
-    div.element-container:has(.btn-voltar-fixo) + div.element-container button:hover,
-    [data-testid="stElementContainer"]:has(.btn-voltar-fixo) + [data-testid="stElementContainer"] button:hover {{
-        background-color: #002B7F !important;
-        border-color: #FFFFFF !important;
-        color: #FFFFFF !important;
-        transform: scale(1.05) !important;
-    }}
-</style>
-""",
-    unsafe_allow_html=True,
-)
+_carregar_css()
 
 
 # --- VERIFICAÇÃO DE INATIVIDADE (5 MINUTOS) ---
 tempo_inativo = time.time() - float(st.session_state["ultimo_acesso"])
 if tempo_inativo > TEMPO_LIMITE_SEGUNDOS and st.session_state["usuario_logado"] is not None:
+    usuario_ant = st.session_state.get("usuario_logado")
+    if isinstance(usuario_ant, dict):
+        _registrar_log_app(
+            acao="SESSAO_ENCERRADA",
+            usuario_dict=usuario_ant,
+            info_atual={
+                "motivo": "INATIVIDADE",
+                "tempo_inativo_segundos": int(tempo_inativo),
+                "limite_segundos": TEMPO_LIMITE_SEGUNDOS,
+            },
+            detalhe=(
+                f"Sessão expirada por inatividade "
+                f"({int(tempo_inativo)}s; limite {TEMPO_LIMITE_SEGUNDOS}s)"
+            ),
+        )
     _limpar_sessao_local()
     fluxo_token_ativo = nav_alvo in ("confirmar_acesso", "esqueci_senha") and "token" in st.query_params
     if not fluxo_token_ativo:
@@ -526,6 +413,14 @@ elif st.session_state["pagina"] == "menu":
     with col3:
         st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
         if st.button("SAIR", key="menu_btn_sair", width="stretch"):
+            usuario_ant = st.session_state.get("usuario_logado")
+            if isinstance(usuario_ant, dict):
+                _registrar_log_app(
+                    acao="SESSAO_ENCERRADA",
+                    usuario_dict=usuario_ant,
+                    info_atual={"motivo": "SAIDA_MANUAL_MENU"},
+                    detalhe="Saída manual pelo botão SAIR no menu principal",
+                )
             _limpar_sessao_local()
             st.session_state["pagina"] = "menu"
             st.session_state["pagina_fechada"] = True

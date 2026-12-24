@@ -1,0 +1,227 @@
+div.block-container { padding-top: 1.5rem !important; padding-bottom: 1rem !important; }
+header[data-testid="stHeader"] { height: 0px !important; display: none !important; }
+.stApp {
+    background-image: linear-gradient(rgba(255, 255, 255, 0.90), rgba(255, 255, 255, 0.90)), url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 600'><rect width='900' height='600' fill='%23ffffff'/><rect y='150' width='900' height='150' fill='%23c8102e'/><rect y='450' width='900' height='150' fill='%23c8102e'/><rect width='300' height='300' fill='%23002b7f'/><polygon points='150,60 225,225 75,225' fill='%23ffffff'/></svg>") !important;
+    background-repeat: repeat !important;
+    background-position: top left !important;
+    background-size: 300px 200px !important;
+    background-attachment: fixed !important;
+}
+[data-testid="stAppViewContainer"], [data-testid="stMain"], .main { background: transparent !important; }
+
+div.element-container:has(.saap-menu-btn-marker),
+[data-testid="stElementContainer"]:has(.saap-menu-btn-marker),
+div.element-container:has(.btn-voltar-fixo),
+[data-testid="stElementContainer"]:has(.btn-voltar-fixo),
+div.element-container:has(.saap-menu-popover-marker),
+[data-testid="stElementContainer"]:has(.saap-menu-popover-marker) {
+    display: none !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) > [data-testid="stVerticalBlock"],
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) > div > [data-testid="stVerticalBlock"],
+[data-testid="column"]:has(.saap-menu-btn-marker) > [data-testid="stVerticalBlock"],
+[data-testid="column"]:has(.saap-menu-btn-marker) > div > [data-testid="stVerticalBlock"] {
+    gap: 0 !important;
+    margin: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"],
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stPopover,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"],
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] > div,
+[data-testid="column"]:has(.saap-menu-btn-marker) div.stButton,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stButton"],
+[data-testid="column"]:has(.saap-menu-btn-marker) div.stPopover,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"],
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] > div {
+    width: 100% !important;
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"],
+[data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"] {
+    box-sizing: border-box !important;
+    position: relative !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    max-height: 56px !important;
+    margin: 0 !important;
+    padding: 0 2.2rem !important;
+    border-radius: 8px !important;
+    border: 2px solid #CE1126 !important;
+    background-color: #FFFFFF !important;
+    color: #CE1126 !important;
+    font-weight: 700 !important;
+    font-size: 16px !important;
+    line-height: 1.2 !important;
+    letter-spacing: 0.3px !important;
+    text-align: center !important;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08) !important;
+    transition: all 0.25s ease-in-out !important;
+    outline: none !important;
+    cursor: pointer !important;
+}
+
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button [data-testid="stMarkdownContainer"],
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"],
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button p,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button p,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button span:not([data-testid="stIconMaterial"]),
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button span:not([data-testid="stIconMaterial"]),
+[data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button [data-testid="stMarkdownContainer"],
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"],
+[data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button p,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button p,
+[data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button span:not([data-testid="stIconMaterial"]),
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button span:not([data-testid="stIconMaterial"]) {
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 16px !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
+    color: inherit !important;
+    text-align: center !important;
+    width: auto !important;
+}
+
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button > :not([data-testid="stMarkdownContainer"]):not(:has([data-testid="stMarkdownContainer"])),
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ svg,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ [data-testid="stIconMaterial"],
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button > :not([data-testid="stMarkdownContainer"]):not(:has([data-testid="stMarkdownContainer"])),
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ svg,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ [data-testid="stIconMaterial"] {
+    position: absolute !important;
+    right: 14px !important;
+    top: 50% !important;
+    transform: translateY(-50%) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: inherit !important;
+    pointer-events: none !important;
+}
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button svg,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button svg {
+    color: inherit !important;
+    width: 18px !important;
+    height: 18px !important;
+    flex-shrink: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button:hover,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button:hover,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button:hover,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"]:hover,
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button[aria-expanded="true"],
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"][aria-expanded="true"],
+[data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button:hover,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button:hover,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button:hover,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"]:hover,
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button[aria-expanded="true"],
+[data-testid="column"]:has(.saap-menu-btn-marker) [data-testid="stPopoverButton"][aria-expanded="true"] {
+    background-color: #002B7F !important;
+    border-color: #002B7F !important;
+    color: #FFFFFF !important;
+    transform: translateY(-2px) !important;
+}
+
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) button:focus,
+[data-testid="column"]:has(.saap-menu-btn-marker) button:focus {
+    outline: none !important;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12) !important;
+}
+[data-testid="stColumn"]:has(.saap-menu-btn-marker) button:focus-visible,
+[data-testid="column"]:has(.saap-menu-btn-marker) button:focus-visible {
+    outline: none !important;
+    box-shadow: 0 0 0 3px rgba(0, 43, 127, 0.25), 0 4px 10px rgba(0, 0, 0, 0.12) !important;
+}
+
+body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) {
+    padding: 0.4rem !important;
+    min-width: 240px !important;
+    border-radius: 8px !important;
+    border: 1px solid #ddd !important;
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.16) !important;
+}
+body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) div.stButton > button {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 42px !important;
+    max-height: none !important;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    background-color: #FFFFFF !important;
+    color: #002B7F !important;
+    border: none !important;
+    border-bottom: 1px solid #f0f0f0 !important;
+    border-radius: 6px !important;
+    font-weight: 600 !important;
+    font-size: 14px !important;
+    padding: 0.55rem 0.9rem !important;
+    box-shadow: none !important;
+    transform: none !important;
+    transition: background-color 0.2s, color 0.2s !important;
+}
+body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) div.stButton > button p,
+body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) div.stButton > button span {
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    color: inherit !important;
+    text-align: left !important;
+    margin: 0 !important;
+}
+body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) div.stButton > button:hover {
+    background-color: #002B7F !important;
+    color: #FFFFFF !important;
+    transform: none !important;
+}
+
+div.element-container:has(.btn-voltar-fixo) + div.element-container button,
+[data-testid="stElementContainer"]:has(.btn-voltar-fixo) + [data-testid="stElementContainer"] button {
+    position: fixed !important;
+    top: 20px !important;
+    left: 20px !important;
+    right: auto !important;
+    z-index: 999 !important;
+    width: auto !important;
+    height: 46px !important;
+    padding: 0 1.2rem !important;
+    background-color: #CE1126 !important;
+    border: 2px solid #FFFFFF !important;
+    color: #FFFFFF !important;
+    border-radius: 8px !important;
+    font-weight: 700 !important;
+    font-size: 14px !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
+    transition: all 0.25s ease-in-out !important;
+}
+div.element-container:has(.btn-voltar-fixo) + div.element-container button:hover,
+[data-testid="stElementContainer"]:has(.btn-voltar-fixo) + [data-testid="stElementContainer"] button:hover {
+    background-color: #002B7F !important;
+    border-color: #FFFFFF !important;
+    color: #FFFFFF !important;
+    transform: scale(1.05) !important;
+}

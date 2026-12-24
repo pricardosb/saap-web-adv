@@ -11,87 +11,110 @@ from email.message import EmailMessage
 from email.utils import formataddr
 import bcrypt
 import streamlit as st
-from supabase import create_client, Client
+from supabase import Client
 
 try:
-    from cryptography.fernet import Fernet
-except ImportError:
-    Fernet = None
+    from rotinas.db import obter_supabase
+except ModuleNotFoundError as exc:
+    if exc.name not in ("rotinas", "rotinas.db"):
+        raise
+    from db import obter_supabase
 
 try:
-    from rotinas.acesso_LOG import registrar_log_comparativo
+    from rotinas.validacoes import (
+        apenas_digitos,
+        formatar_cpf,
+        normalizar_e_validar_oab,
+        normalizar_espacos,
+        validar_cpf_digitos,
+        validar_email,
+    )
+except ModuleNotFoundError as exc:
+    if exc.name not in ("rotinas", "rotinas.validacoes"):
+        raise
+    from validacoes import (
+        apenas_digitos,
+        formatar_cpf,
+        normalizar_e_validar_oab,
+        normalizar_espacos,
+        validar_cpf_digitos,
+        validar_email,
+    )
+
+try:
+    from rotinas.acesso_LOG import (
+        montar_usuario_log,
+        registrar_log_comparativo,
+        registrar_log_evento,
+    )
+except ModuleNotFoundError:
+    try:
+        from acesso_LOG import (
+            montar_usuario_log,
+            registrar_log_comparativo,
+            registrar_log_evento,
+        )
+    except Exception:
+        montar_usuario_log = None
+        registrar_log_comparativo = None
+        registrar_log_evento = None
 except Exception:
+    montar_usuario_log = None
     registrar_log_comparativo = None
+    registrar_log_evento = None
 
 
 TABELA_ADVOGADOS = "advogados"
 UNIDADE_PADRAO = "CPFS"
-UFS_VALIDAS = {
-    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
-    "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
-    "RS", "RO", "RR", "SC", "SP", "SE", "TO",
-}
-
+ROTINA_LOG = "acesso_EXCLUSAO_ADV"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 STATUS_ATIVO = "ATIVO"
 STATUS_INATIVO = "INATIVO"
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
 FUSO_BAHIA = timezone(timedelta(hours=-3))
-_REGEX_EMAIL = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
 
 
-def _normalizar_espacos(valor: str | None) -> str:
-    return " ".join(str(valor or "").split())
-
-
-def _apenas_digitos(valor: str | None) -> str:
-    return re.sub(r"\D", "", str(valor or ""))
-
-
-def _validar_cpf_digitos(digitos: str) -> bool:
-    if len(digitos) != 11 or len(set(digitos)) == 1:
-        return False
-
-    soma1 = sum(int(digitos[i]) * (10 - i) for i in range(9))
-    resto1 = (soma1 * 10) % 11
-    dv1 = 0 if resto1 == 10 else resto1
-    if dv1 != int(digitos[9]):
-        return False
-
-    soma2 = sum(int(digitos[i]) * (11 - i) for i in range(10))
-    resto2 = (soma2 * 10) % 11
-    dv2 = 0 if resto2 == 10 else resto2
-    return dv2 == int(digitos[10])
-
-
-def _formatar_cpf(valor: str | None) -> str:
-    digitos = _apenas_digitos(valor)
-    if len(digitos) == 11:
-        return f"{digitos[:3]}.{digitos[3:6]}.{digitos[6:9]}-{digitos[9:]}"
-    return str(valor or "").strip()
-
-
-def _normalizar_e_validar_oab(oab: str) -> tuple[bool, str]:
-    limpa = re.sub(r"[^A-Za-z0-9]", "", str(oab)).upper()
-
-    m1 = re.match(r"^([A-Z]{2})(\d{1,6})([A-Z]?)$", limpa)
-    if m1:
-        uf, num, sufixo = m1.groups()
-        if uf in UFS_VALIDAS:
-            return True, f"{uf}{num}{sufixo}"
-
-    m2 = re.match(r"^(\d{1,6})([A-Z]?)([A-Z]{2})$", limpa)
-    if m2:
-        num, sufixo, uf = m2.groups()
-        if uf in UFS_VALIDAS:
-            return True, f"{uf}{num}{sufixo}"
-
-    return False, ""
-
-
-def _validar_email(email: str) -> bool:
-    return _REGEX_EMAIL.fullmatch((email or "").strip()) is not None
+def _registrar_evento_log(
+    supabase: Client | None,
+    acao: str,
+    usuario_nome: str | None = None,
+    cpf: str | None = None,
+    email: str | None = None,
+    oab: str | None = None,
+    *,
+    num_reg_alvo=None,
+    resultado: str = "SUCESSO",
+    detalhe: str | None = None,
+    info_atual: dict | None = None,
+) -> None:
+    if not callable(registrar_log_evento):
+        return
+    try:
+        usuario_log = (
+            montar_usuario_log(
+                nome=usuario_nome,
+                cpf=cpf,
+                email=email,
+                oab=oab,
+                acao=acao,
+            )
+            if callable(montar_usuario_log)
+            else "ANONIMO"
+        )
+        registrar_log_evento(
+            supabase_client=supabase,
+            rotina=ROTINA_LOG,
+            acao=acao,
+            usuario=usuario_log,
+            tabela_afetada=TABELA_ADVOGADOS,
+            num_reg_alvo=num_reg_alvo,
+            info_atual=info_atual,
+            resultado=resultado,
+            detalhe=detalhe,
+        )
+    except Exception as exc_log:
+        print(f"[AVISO LOG EXCLUSAO ADV] {exc_log}")
 
 
 def _obter_config_email() -> tuple[str | None, str | None, str]:
@@ -117,7 +140,7 @@ def _montar_email_exclusao(
     destinatario_email: str,
     nome_usuario: str,
 ) -> EmailMessage:
-    nome_limpo = _normalizar_espacos(nome_usuario)
+    nome_limpo = normalizar_espacos(nome_usuario)
     nome_esc = html.escape(nome_limpo)
     data_envio = datetime.now(FUSO_BAHIA).strftime("%d/%m/%Y às %H:%M")
 
@@ -163,7 +186,7 @@ def _enviar_email_confirmacao_exclusao(
     destinatario_email: str,
     nome_usuario: str,
 ) -> tuple[bool, str]:
-    if not _validar_email(destinatario_email):
+    if not validar_email(destinatario_email):
         return False, "Endereço de e-mail inválido."
 
     remetente, senha_app, erro_cfg = _obter_config_email()
@@ -194,23 +217,6 @@ def _enviar_email_confirmacao_exclusao(
     except Exception as exc:
         print(f"[ERRO SMTP EXCLUSAO] {exc}")
         return False, "Falha na comunicação com o servidor de e-mail."
-
-
-def obter_supabase() -> Client | None:
-    try:
-        url = str(st.secrets["SUPABASE_URL"]).strip()
-        key = str(st.secrets["SUPABASE_KEY"]).strip()
-        if not url or not key:
-            st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
-            return None
-        return create_client(url, key)
-    except KeyError:
-        st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
-        return None
-    except Exception as exc:
-        print(f"[ERRO SUPABASE INIT] {exc}")
-        st.error("❌ Falha ao conectar ao Supabase.")
-        return None
 
 
 def _carregar_modulo_login():
@@ -247,8 +253,8 @@ def _obter_usuario_logado_ativo() -> dict | None:
 
 
 def _exibir_advogado_autenticado(usuario: dict) -> None:
-    nome_adv = _normalizar_espacos(usuario.get("nome")) or "Advogado(a)"
-    oab = _normalizar_espacos(usuario.get("oab"))
+    nome_adv = normalizar_espacos(usuario.get("nome")) or "Advogado(a)"
+    oab = normalizar_espacos(usuario.get("oab"))
     email = str(usuario.get("email") or "").strip().lower()
     detalhes = []
     if oab:
@@ -296,9 +302,9 @@ def _buscar_advogado(
 
     cpf_bruto = str(usuario.get("cpf") or "").strip()
     if cpf_bruto:
-        digitos = _apenas_digitos(cpf_bruto)
+        digitos = apenas_digitos(cpf_bruto)
         candidatos = []
-        for item in (digitos, cpf_bruto, _formatar_cpf(digitos)):
+        for item in (digitos, cpf_bruto, formatar_cpf(digitos)):
             if item and item not in candidatos:
                 candidatos.append(item)
         for cand in candidatos:
@@ -315,9 +321,9 @@ def _buscar_advogado(
                 campo_id = "num_reg" if row.get("num_reg") is not None else "cpf"
                 return row, campo_id, row.get(campo_id)
 
-    oab_bruta = _normalizar_espacos(usuario.get("oab"))
+    oab_bruta = normalizar_espacos(usuario.get("oab"))
     if oab_bruta:
-        oab_valida, oab_padrao = _normalizar_e_validar_oab(oab_bruta)
+        oab_valida, oab_padrao = normalizar_e_validar_oab(oab_bruta)
         candidatos_oab = []
         for item in (oab_padrao if oab_valida else "", oab_bruta):
             if item and item not in candidatos_oab:
@@ -490,7 +496,7 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
         return
 
     _exibir_advogado_autenticado(usuario_atual)
-    nome_usuario_logado = _normalizar_espacos(usuario_atual.get("nome")) or "Advogado(a)"
+    nome_usuario_logado = normalizar_espacos(usuario_atual.get("nome")) or "Advogado(a)"
 
     st.warning(
         f"⚠️ **AVISO INSTITUCIONAL E DE SEGURANÇA (Titular: Dr(a). {nome_usuario_logado}):**\n\n"
@@ -543,8 +549,8 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
     if not btn_finalizar:
         return
 
-    digitos_digitados = _apenas_digitos(cpf_digitado)
-    if len(digitos_digitados) != 11 or not _validar_cpf_digitos(digitos_digitados):
+    digitos_digitados = apenas_digitos(cpf_digitado)
+    if len(digitos_digitados) != 11 or not validar_cpf_digitos(digitos_digitados):
         st.warning("⚠️ Por favor, digite um CPF válido com 11 dígitos.")
         return
 
@@ -560,13 +566,24 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
         return
 
     cpf_cadastro = str(dados_usuario.get("cpf") or "").strip()
-    if not cpf_cadastro or digitos_digitados != _apenas_digitos(cpf_cadastro):
+    if not cpf_cadastro or digitos_digitados != apenas_digitos(cpf_cadastro):
+        _registrar_evento_log(
+            supabase,
+            acao="EXCLUSAO_FALHA_CPF",
+            usuario_nome=dados_usuario.get("nome") or nome_usuario_logado,
+            cpf=cpf_cadastro,
+            email=dados_usuario.get("email"),
+            oab=dados_usuario.get("oab"),
+            num_reg_alvo=dados_usuario.get("num_reg"),
+            resultado="BLOQUEADO",
+            detalhe="CPF informado na confirmação de exclusão não confere com a sessão atual",
+        )
         st.error("❌ O CPF digitado não confere com o CPF da sessão atual.")
         return
 
     try:
         ip_origem = capturar_ip_usuario()
-        nome_completo = _normalizar_espacos(dados_usuario.get("nome"))
+        nome_completo = normalizar_espacos(dados_usuario.get("nome"))
         email_original = str(dados_usuario.get("email") or "").strip().lower()
         rg_original = str(dados_usuario.get("rg") or "").strip()
         telefone_original = str(dados_usuario.get("telefone") or "").strip()
@@ -611,15 +628,30 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
                     dados_antigos=dados_usuario,
                     dados_novos=dados_inativacao,
                     senha_alterada=False,
+                    rotina=ROTINA_LOG,
+                    tabela_afetada=TABELA_ADVOGADOS,
+                    num_reg_alvo=dados_usuario.get("num_reg"),
+                    resultado="SUCESSO",
+                    detalhe="Exclusão lógica e anonimização LGPD concluídas pelo titular",
                 )
             except Exception as exc_log:
                 print(f"[AVISO LOG EXCLUSAO ADV] {exc_log}")
 
         email_enviado = True
-        if email_original and _validar_email(email_original) and not email_original.startswith("gAAAAA"):
+        if email_original and validar_email(email_original) and not email_original.startswith("gAAAAA"):
             email_enviado, erro_email = _enviar_email_confirmacao_exclusao(email_original, nome_reduzido)
             if not email_enviado:
                 print(f"[AVISO ENVIO EMAIL EXCLUSAO] {erro_email}")
+                _registrar_evento_log(
+                    supabase,
+                    acao="EXCLUSAO_EMAIL_FALHA",
+                    usuario_nome=nome_reduzido,
+                    cpf=cpf_cadastro,
+                    oab=dados_usuario.get("oab"),
+                    num_reg_alvo=dados_usuario.get("num_reg"),
+                    resultado="FALHA",
+                    detalhe="Exclusão concluída no banco, mas falhou o envio do e-mail de confirmação",
+                )
 
         st.session_state.pop("usuario_logado", None)
         st.session_state.pop("ultimo_agendamento", None)
@@ -642,4 +674,14 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
 
     except Exception as exc:
         print(f"[ERRO SUPABASE EXCLUSAO UPDATE] {exc}")
+        _registrar_evento_log(
+            supabase,
+            acao="EXCLUSAO_CADASTRO_ADV",
+            usuario_nome=dados_usuario.get("nome") or nome_usuario_logado,
+            cpf=cpf_cadastro,
+            oab=dados_usuario.get("oab"),
+            num_reg_alvo=dados_usuario.get("num_reg"),
+            resultado="FALHA",
+            detalhe=f"Erro ao gravar exclusão no banco ({type(exc).__name__})",
+        )
         st.error("❌ Erro ao processar a exclusão. Tente novamente ou contate o administrador.")
