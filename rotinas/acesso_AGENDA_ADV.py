@@ -490,7 +490,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
     email_adv_sessao = str(usuario.get("email") or "").strip().lower()
 
     st.markdown(
-        "<h2 style='text-align: center; color: #002B7F;'>📅 Agendamento de Entrevista — Advocacia</h2>",
+        "<h2 style='text-align: center; color: #002B7F;'>📅 Agendamento de Entrevista — Internos</h2>",
         unsafe_allow_html=True,
     )
 
