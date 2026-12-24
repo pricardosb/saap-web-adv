@@ -17,6 +17,8 @@ PAGINAS_VALIDAS = {
     "esqueci_senha",
     "excluir_cadastro",
     "agenda_adv",
+    "login_adv",
+    "lgpd",
 }
 
 st.set_page_config(page_title="ADVOGADOS | Agendamento | Versão 1.0", layout="wide")
@@ -29,19 +31,28 @@ ROTINAS_COM_ERRO: set[str] = set()
 
 
 def _carregar_rotina(nome_modulo: str):
-    try:
-        return importlib.import_module(f"rotinas.{nome_modulo}")
-    except Exception as exc:
-        ROTINAS_COM_ERRO.add(nome_modulo)
-        print(f"[ERRO IMPORT ROTINA] {nome_modulo}: {exc}")
-        return None
+    for candidato in (f"rotinas.{nome_modulo}", nome_modulo):
+        try:
+            return importlib.import_module(candidato)
+        except ModuleNotFoundError:
+            continue
+        except Exception as exc:
+            ROTINAS_COM_ERRO.add(nome_modulo)
+            print(f"[ERRO IMPORT ROTINA] {candidato}: {exc}")
+            return None
+    ROTINAS_COM_ERRO.add(nome_modulo)
+    print(f"[AVISO ROTINA NAO ENCONTRADA] {nome_modulo}")
+    return None
 
 
 acesso_CADASTRO_ADV = _carregar_rotina("acesso_CADASTRO_ADV")
 acesso_CONFIRMACAO_ADV = _carregar_rotina("acesso_CONFIRMACAO_ADV")
 acesso_ALTERACAO_ADV = _carregar_rotina("acesso_ALTERACAO_ADV")
 acesso_EXCLUSAO_ADV = _carregar_rotina("acesso_EXCLUSAO_ADV")
+acesso_ESQUECI_ADV = _carregar_rotina("acesso_ESQUECI_ADV")
+acesso_LOGIN_ADV = _carregar_rotina("acesso_LOGIN_ADV")
 acesso_AGENDA_ADV = _carregar_rotina("acesso_AGENDA_ADV")
+LGPD_MOD = _carregar_rotina("LGPD")
 
 
 # --- INICIALIZAÇÃO SEGURA DO ESTADO DA SESSÃO ---
@@ -93,12 +104,21 @@ def obter_supabase() -> Client | None:
 
 def _limpar_sessao_local() -> None:
     st.session_state["usuario_logado"] = None
-    st.session_state.pop("ultimo_agendamento", None)
-    st.session_state.pop("agenda_data_exibida", None)
-    st.session_state.pop("login_tentativas_falhas", None)
-    st.session_state.pop("login_bloqueio_expira", None)
-    st.session_state.pop("etapa_cpf_exclusao", None)
-    st.session_state.pop("chk_alterar_senha_adv", None)
+    for chave in (
+        "ultimo_agendamento",
+        "agenda_data_exibida",
+        "login_tentativas_falhas",
+        "login_bloqueio_expira",
+        "etapa_cpf_exclusao",
+        "chk_alterar_senha_adv",
+        "esqueci_etapa",
+        "esqueci_email_alvo",
+        "esqueci_senha_concluida",
+        "ultimo_token_redefinido",
+        "ativacao_concluida",
+        "ultimo_token_ativado",
+    ):
+        st.session_state.pop(chave, None)
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
 
 
@@ -109,6 +129,45 @@ def realizar_navegacao(destino: str) -> None:
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
     st.query_params.clear()
     st.rerun()
+
+
+def _executar_rotina(modulo, nomes_funcoes: tuple[str, ...], mensagem_erro: str, exige_supabase: bool = True) -> None:
+    fn = None
+    if modulo is not None:
+        for nome_fn in nomes_funcoes:
+            candidato = getattr(modulo, nome_fn, None)
+            if callable(candidato):
+                fn = candidato
+                break
+
+    if not callable(fn):
+        st.error(f"❌ {mensagem_erro}")
+        return
+
+    if not exige_supabase:
+        try:
+            fn()
+        except Exception as exc:
+            print(f"[ERRO ROTINA {st.session_state.get('pagina')}]: {exc}")
+            st.error(f"❌ {mensagem_erro}")
+        return
+
+    supabase_client = obter_supabase()
+    if not supabase_client:
+        st.error("❌ Falha na conexão com o Supabase.")
+        return
+
+    try:
+        fn(supabase_client)
+    except TypeError:
+        try:
+            fn()
+        except Exception as exc:
+            print(f"[ERRO ROTINA {st.session_state.get('pagina')}]: {exc}")
+            st.error(f"❌ {mensagem_erro}")
+    except Exception as exc:
+        print(f"[ERRO ROTINA {st.session_state.get('pagina')}]: {exc}")
+        st.error(f"❌ {mensagem_erro}")
 
 
 def _tentar_fechar_aba() -> None:
@@ -162,7 +221,6 @@ st.markdown(
     }}
     [data-testid="stAppViewContainer"], [data-testid="stMain"], .main {{ background: transparent !important; }}
 
-    /* Oculta os marcadores auxiliares sem deixar espaço residual */
     div.element-container:has(.saap-menu-btn-marker),
     [data-testid="stElementContainer"]:has(.saap-menu-btn-marker),
     div.element-container:has(.btn-voltar-fixo),
@@ -175,7 +233,6 @@ st.markdown(
         padding: 0 !important;
     }}
 
-    /* Remove qualquer gap/margem vertical residual nas 3 colunas do menu */
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) > [data-testid="stVerticalBlock"],
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) > div > [data-testid="stVerticalBlock"],
     [data-testid="column"]:has(.saap-menu-btn-marker) > [data-testid="stVerticalBlock"],
@@ -186,7 +243,6 @@ st.markdown(
         padding-bottom: 0 !important;
     }}
 
-    /* Garante 100% de largura para st.button e st.popover dentro das colunas do menu */
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton,
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"],
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stPopover,
@@ -203,7 +259,6 @@ st.markdown(
         padding: 0 !important;
     }}
 
-    /* Aparência e dimensões idênticas para PRIMEIRO ACESSO, AGENDAMENTO e SAIR */
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button,
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button,
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button,
@@ -238,7 +293,6 @@ st.markdown(
         cursor: pointer !important;
     }}
 
-    /* Padroniza tipografia e cor do texto interno nos 3 botões */
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button [data-testid="stMarkdownContainer"],
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"],
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button p,
@@ -261,7 +315,6 @@ st.markdown(
         width: auto !important;
     }}
 
-    /* Fixa a seta do dropdown à direita sem deslocar o texto centralizado */
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button > :not([data-testid="stMarkdownContainer"]):not(:has([data-testid="stMarkdownContainer"])),
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ svg,
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] ~ [data-testid="stIconMaterial"],
@@ -288,7 +341,6 @@ st.markdown(
         flex-shrink: 0 !important;
     }}
 
-    /* Hover e estado aberto do dropdown idênticos nos 3 botões */
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button:hover,
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stButton"] > button:hover,
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) [data-testid="stPopover"] button:hover,
@@ -318,7 +370,6 @@ st.markdown(
         box-shadow: 0 0 0 3px rgba(0, 43, 127, 0.25), 0 4px 10px rgba(0, 0, 0, 0.12) !important;
     }}
 
-    /* Estilo compacto para os itens do dropdown PRIMEIRO ACESSO */
     body [data-testid="stPopoverBody"]:has(.saap-menu-popover-marker) {{
         padding: 0.4rem !important;
         min-width: 240px !important;
@@ -360,7 +411,6 @@ st.markdown(
         transform: none !important;
     }}
 
-    /* Botão fixo VOLTAR AO MENU */
     div.element-container:has(.btn-voltar-fixo) + div.element-container button,
     [data-testid="stElementContainer"]:has(.btn-voltar-fixo) + [data-testid="stElementContainer"] button {{
         position: fixed !important;
@@ -397,7 +447,8 @@ st.markdown(
 tempo_inativo = time.time() - float(st.session_state["ultimo_acesso"])
 if tempo_inativo > TEMPO_LIMITE_SEGUNDOS and st.session_state["usuario_logado"] is not None:
     _limpar_sessao_local()
-    if not (nav_alvo == "confirmar_acesso" and "token" in st.query_params):
+    fluxo_token_ativo = nav_alvo in ("confirmar_acesso", "esqueci_senha") and "token" in st.query_params
+    if not fluxo_token_ativo:
         st.session_state["pagina"] = "menu"
         st.query_params.clear()
     st.toast("⏳ Sessão expirada por inatividade (5 minutos).", icon="🔒")
@@ -492,79 +543,58 @@ else:
     st.markdown("<div style='margin-top: 3.5rem;'></div>", unsafe_allow_html=True)
 
     if pagina_atual == "cadastrar_acesso":
-        fn = getattr(acesso_CADASTRO_ADV, "render_cadastrar_acesso", None)
-        if callable(fn):
-            supabase_client = obter_supabase()
-            if supabase_client:
-                try:
-                    fn(supabase_client)
-                except Exception as exc:
-                    print(f"[ERRO ROTINA cadastrar_acesso] {exc}")
-                    st.error("❌ Erro ao carregar a rotina de cadastro.")
-            else:
-                st.error("❌ Falha na conexão com o Supabase.")
-        else:
-            st.error("❌ Rotina de cadastro indisponível no momento.")
+        _executar_rotina(
+            acesso_CADASTRO_ADV,
+            ("render_cadastrar_acesso",),
+            "Rotina de cadastro indisponível no momento.",
+        )
 
     elif pagina_atual == "confirmar_acesso":
-        fn = getattr(acesso_CONFIRMACAO_ADV, "render_confirmar_acesso", None)
-        if callable(fn):
-            supabase_client = obter_supabase()
-            if supabase_client:
-                try:
-                    fn(supabase_client)
-                except Exception as exc:
-                    print(f"[ERRO ROTINA confirmar_acesso] {exc}")
-                    st.error("❌ Erro ao carregar a rotina de confirmação.")
-            else:
-                st.error("❌ Falha na conexão com o Supabase.")
-        else:
-            st.info("🚧 Módulo de confirmação indisponível no momento.")
+        _executar_rotina(
+            acesso_CONFIRMACAO_ADV,
+            ("render_confirmar_acesso",),
+            "Módulo de confirmação indisponível no momento.",
+        )
 
     elif pagina_atual == "alterar_cadastro":
-        fn = getattr(acesso_ALTERACAO_ADV, "render_atualizar_cadastro", None)
-        if callable(fn):
-            supabase_client = obter_supabase()
-            if supabase_client:
-                try:
-                    fn(supabase_client)
-                except Exception as exc:
-                    print(f"[ERRO ROTINA alterar_cadastro] {exc}")
-                    st.error("❌ Erro ao carregar a rotina de alteração cadastral.")
-            else:
-                st.error("❌ Falha na conexão com o Supabase.")
-        else:
-            st.info("🚧 Módulo de alteração cadastral indisponível no momento.")
+        _executar_rotina(
+            acesso_ALTERACAO_ADV,
+            ("render_atualizar_cadastro",),
+            "Módulo de alteração cadastral indisponível no momento.",
+        )
 
     elif pagina_atual == "esqueci_senha":
-        st.info("🚧 Rotina **Esqueci Senha** em desenvolvimento.")
+        _executar_rotina(
+            acesso_ESQUECI_ADV,
+            ("render_esqueci_senha",),
+            "Módulo de recuperação de senha indisponível no momento.",
+        )
 
     elif pagina_atual == "excluir_cadastro":
-        fn = getattr(acesso_EXCLUSAO_ADV, "render_exclusao_cadastro", None)
-        if callable(fn):
-            supabase_client = obter_supabase()
-            if supabase_client:
-                try:
-                    fn(supabase_client)
-                except Exception as exc:
-                    print(f"[ERRO ROTINA excluir_cadastro] {exc}")
-                    st.error("❌ Erro ao carregar a rotina de exclusão.")
-            else:
-                st.error("❌ Falha na conexão com o Supabase.")
-        else:
-            st.info("🚧 Módulo de exclusão indisponível no momento.")
+        _executar_rotina(
+            acesso_EXCLUSAO_ADV,
+            ("render_exclusao_cadastro",),
+            "Módulo de exclusão indisponível no momento.",
+        )
+
+    elif pagina_atual == "login_adv":
+        _executar_rotina(
+            acesso_LOGIN_ADV,
+            ("render_tela_login",),
+            "Módulo de login indisponível no momento.",
+        )
 
     elif pagina_atual == "agenda_adv":
-        fn = getattr(acesso_AGENDA_ADV, "render_agendamento_adv", None)
-        if callable(fn):
-            supabase_client = obter_supabase()
-            if supabase_client:
-                try:
-                    fn(supabase_client)
-                except Exception as exc:
-                    print(f"[ERRO ROTINA agenda_adv] {exc}")
-                    st.error("❌ Erro ao carregar a rotina de agendamento.")
-            else:
-                st.error("❌ Falha na conexão com o Supabase.")
-        else:
-            st.error("❌ Rotina de agendamento indisponível no momento.")
+        _executar_rotina(
+            acesso_AGENDA_ADV,
+            ("render_agendamento_adv",),
+            "Rotina de agendamento indisponível no momento.",
+        )
+
+    elif pagina_atual == "lgpd":
+        _executar_rotina(
+            LGPD_MOD,
+            ("render_politica_privacidade", "render_lgpd", "render"),
+            "Política de Privacidade (LGPD) indisponível no momento.",
+            exige_supabase=False,
+        )
