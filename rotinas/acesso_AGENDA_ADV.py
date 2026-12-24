@@ -184,7 +184,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             f"- **Interno:** {ultimo_agendamento['nome_interno']}\n"
             f"- **Mãe:** {ultimo_agendamento.get('mae', '-')}\n"
             f"- **Nascimento:** {ultimo_agendamento.get('data_nasc', '-')}\n"
-            f"- **Pavilhão:** {ultimo_agendamento.get('pavilhao', '-')}"
+            f"- **CPF:** {ultimo_agendamento.get('cpf', '-')}"
         )
         st.info(
             "📌 **Orientações importantes:**\n\n"
@@ -208,7 +208,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
     with st.form("form_agenda_adv", clear_on_submit=False):
         st.caption(
             "Informe o **Nome do Interno** e pelo menos um dos seguintes dados: "
-            "**Nome da Mãe**, **Data de Nascimento** ou **Pavilhão**."
+            "**Nome da Mãe**, **Data de Nascimento** ou **CPF**."
         )
         # Linha 1 (travados): Data do Agendamento | Nome do Advogado
         row1_col1, row1_col2 = st.columns(2, gap="small")
@@ -241,7 +241,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                 placeholder="Nome completo da mãe",
             )
 
-        # Linha 3: Data de Nascimento | Pavilhão
+        # Linha 3: Data de Nascimento | CPF
         row3_col1, row3_col2 = st.columns(2, gap="small")
         with row3_col1:
             data_nasc = st.date_input(
@@ -252,9 +252,10 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                 format="DD/MM/YYYY",
             )
         with row3_col2:
-            pavilhao = st.text_input(
-                "Pavilhão",
-                placeholder="Informe o pavilhão",
+            cpf = st.text_input(
+                "CPF",
+                placeholder="000.000.000-00",
+                max_chars=14,
             )
 
         enviado = st.form_submit_button("Confirmar Agendamento", use_container_width=True)
@@ -268,7 +269,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         nome_adv_limpo = " ".join(nome_adv_sessao.strip().split())
         nome_interno_limpo = " ".join(nome_interno.strip().split()).upper()
         mae_limpo = " ".join(mae.strip().split()).upper()
-        pavilhao_limpo = " ".join(pavilhao.strip().split()).upper()
+        cpf_limpo = " ".join(cpf.strip().split())
 
         erros = []
         if not data_agenda_final:
@@ -277,9 +278,9 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             erros.append("O campo **Nome do Advogado** é obrigatório.")
         if not nome_interno_limpo:
             erros.append("O campo **Nome do Interno** é obrigatório.")
-        if not (mae_limpo or data_nasc or pavilhao_limpo):
+        if not (mae_limpo or data_nasc or cpf_limpo):
             erros.append(
-                "Informe pelo menos um dos campos: **Nome da Mãe**, **Data de Nascimento** ou **Pavilhão**."
+                "Informe pelo menos um dos campos: **Nome da Mãe**, **Data de Nascimento** ou **CPF**."
             )
 
         if erros:
@@ -297,7 +298,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                 "nome_interno": nome_interno_limpo,
                 "mae": mae_limpo or None,
                 "data_nasc": data_nasc.isoformat() if data_nasc else None,
-                "pavilhao": pavilhao_limpo or None,
+                "cpf": cpf_limpo or None,
                 "data_reg": datetime.now(timezone.utc).isoformat(),
             }
 
@@ -310,7 +311,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                     "nome_interno": nome_interno_limpo,
                     "mae": mae_limpo or "-",
                     "data_nasc": data_nasc.strftime("%d/%m/%Y") if data_nasc else "-",
-                    "pavilhao": pavilhao_limpo or "-",
+                    "cpf": cpf_limpo or "-",
                 }
                 st.rerun()
             except Exception as exc:
@@ -324,7 +325,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         try:
             res_lista = (
                 supabase.table(TABELA_AGENDA)
-                .select("num_reg, data_agenda, nome_adv, email, nome_interno, mae, data_nasc, pavilhao, data_reg")
+                .select("num_reg, data_agenda, nome_adv, email, nome_interno, mae, data_nasc, cpf, data_reg")
                 .eq("nome_adv", nome_adv_sessao)
                 .order("data_agenda", desc=True)
                 .order("num_reg", desc=True)
@@ -344,7 +345,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                         "Interno": item.get("nome_interno") or "-",
                         "Mãe": item.get("mae") or "-",
                         "Nascimento": _formatar_data_br(item.get("data_nasc")),
-                        "Pavilhão": item.get("pavilhao") or "-",
+                        "CPF": item.get("cpf") or "-",
                         "Registrado em": _formatar_datahora_br(item.get("data_reg")),
                     }
                     for item in linhas
