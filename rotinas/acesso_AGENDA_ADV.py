@@ -1,5 +1,6 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
 import importlib
+import re
 from datetime import date, datetime, time, timedelta, timezone
 import streamlit as st
 import streamlit.components.v1 as components
@@ -10,6 +11,7 @@ TABELA_AGENDA = "agenda_adv"
 STATUS_ATIVO = "ATIVO"
 FUSO_BAHIA = timezone(timedelta(hours=-3))
 HORA_LIMITE_AGENDAMENTO = time(16, 30)
+_REGEX_CPF_FORMATO = re.compile(r"^(?:[0-9]{11}|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2})$")
 
 
 def _hoje_bahia() -> date:
@@ -53,6 +55,39 @@ def _formatar_datahora_br(valor: str | None) -> str:
         return dt.astimezone(FUSO_BAHIA).strftime("%d/%m/%Y %H:%M")
     except Exception:
         return str(valor)
+
+
+def _validar_e_formatar_cpf(valor: str | None) -> tuple[str | None, str | None]:
+    texto = (valor or "").strip()
+    if not texto:
+        return None, None
+
+    if not _REGEX_CPF_FORMATO.fullmatch(texto):
+        return (
+            None,
+            "O **CPF** deve conter apenas 11 números (ex.: 12345678901) "
+            "ou seguir o formato **000.000.000-00**.",
+        )
+
+    digitos = texto.replace(".", "").replace("-", "")
+
+    if len(set(digitos)) == 1:
+        return None, "O **CPF** informado é inválido. Confira os dígitos e tente novamente."
+
+    soma1 = sum(int(digitos[i]) * (10 - i) for i in range(9))
+    resto1 = (soma1 * 10) % 11
+    dv1 = 0 if resto1 == 10 else resto1
+    if dv1 != int(digitos[9]):
+        return None, "O **CPF** informado é inválido. Confira os dígitos e tente novamente."
+
+    soma2 = sum(int(digitos[i]) * (11 - i) for i in range(10))
+    resto2 = (soma2 * 10) % 11
+    dv2 = 0 if resto2 == 10 else resto2
+    if dv2 != int(digitos[10]):
+        return None, "O **CPF** informado é inválido. Confira os dígitos e tente novamente."
+
+    cpf_formatado = f"{digitos[:3]}.{digitos[3:6]}.{digitos[6:9]}-{digitos[9:]}"
+    return cpf_formatado, None
 
 
 def obter_supabase() -> Client | None:
@@ -303,7 +338,8 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         nome_adv_limpo = " ".join(nome_adv_sessao.strip().split())
         nome_interno_limpo = " ".join(nome_interno.strip().split()).upper()
         mae_limpo = " ".join(mae.strip().split()).upper()
-        cpf_limpo = " ".join(cpf.strip().split())
+        cpf_digitado = cpf.strip()
+        cpf_limpo, erro_cpf = _validar_e_formatar_cpf(cpf_digitado)
 
         erros = []
         if not data_agenda_final:
@@ -312,7 +348,9 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             erros.append("O campo **Nome do Advogado** é obrigatório.")
         if not nome_interno_limpo:
             erros.append("O campo **Nome do Interno** é obrigatório.")
-        if not (mae_limpo or data_nasc or cpf_limpo):
+        if erro_cpf:
+            erros.append(erro_cpf)
+        if not (mae_limpo or data_nasc or cpf_digitado):
             erros.append(
                 "Informe pelo menos um dos campos: **Nome da Mãe**, **Data de Nascimento** ou **CPF**."
             )
