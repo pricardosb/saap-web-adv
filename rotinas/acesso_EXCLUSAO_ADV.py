@@ -26,12 +26,18 @@ except Exception:
 
 TABELA_ADVOGADOS = "advogados"
 UNIDADE_PADRAO = "CPFS"
+UFS_VALIDAS = {
+    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
+    "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
+    "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+}
+
+STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 STATUS_ATIVO = "ATIVO"
 STATUS_INATIVO = "INATIVO"
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
 FUSO_BAHIA = timezone(timedelta(hours=-3))
-
 _REGEX_EMAIL = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
 
 
@@ -39,18 +45,155 @@ def _normalizar_espacos(valor: str | None) -> str:
     return " ".join(str(valor or "").split())
 
 
-def _so_digitos(valor: str | None) -> str:
+def _apenas_digitos(valor: str | None) -> str:
     return re.sub(r"\D", "", str(valor or ""))
 
 
-def _formatar_cpf(digitos: str) -> str:
+def _validar_cpf_digitos(digitos: str) -> bool:
+    if len(digitos) != 11 or len(set(digitos)) == 1:
+        return False
+
+    soma1 = sum(int(digitos[i]) * (10 - i) for i in range(9))
+    resto1 = (soma1 * 10) % 11
+    dv1 = 0 if resto1 == 10 else resto1
+    if dv1 != int(digitos[9]):
+        return False
+
+    soma2 = sum(int(digitos[i]) * (11 - i) for i in range(10))
+    resto2 = (soma2 * 10) % 11
+    dv2 = 0 if resto2 == 10 else resto2
+    return dv2 == int(digitos[10])
+
+
+def _formatar_cpf(valor: str | None) -> str:
+    digitos = _apenas_digitos(valor)
     if len(digitos) == 11:
         return f"{digitos[:3]}.{digitos[3:6]}.{digitos[6:9]}-{digitos[9:]}"
-    return digitos
+    return str(valor or "").strip()
+
+
+def _normalizar_e_validar_oab(oab: str) -> tuple[bool, str]:
+    limpa = re.sub(r"[^A-Za-z0-9]", "", str(oab)).upper()
+
+    m1 = re.match(r"^([A-Z]{2})(\d{1,6})([A-Z]?)$", limpa)
+    if m1:
+        uf, num, sufixo = m1.groups()
+        if uf in UFS_VALIDAS:
+            return True, f"{uf}{num}{sufixo}"
+
+    m2 = re.match(r"^(\d{1,6})([A-Z]?)([A-Z]{2})$", limpa)
+    if m2:
+        num, sufixo, uf = m2.groups()
+        if uf in UFS_VALIDAS:
+            return True, f"{uf}{num}{sufixo}"
+
+    return False, ""
 
 
 def _validar_email(email: str) -> bool:
     return _REGEX_EMAIL.fullmatch((email or "").strip()) is not None
+
+
+def _obter_config_email() -> tuple[str | None, str | None, str]:
+    """Lê GMAIL_USER e GMAIL_APP_PASSWORD de st.secrets."""
+    try:
+        remetente = str(st.secrets.get("GMAIL_USER", "")).strip()
+        senha_app_raw = str(st.secrets.get("GMAIL_APP_PASSWORD", "")).strip()
+        senha_app = re.sub(r"\s+", "", senha_app_raw)
+    except Exception as exc:
+        print(f"[ERRO LEITURA SECRETS EMAIL EXCLUSAO] {exc}")
+        return None, None, "Não foi possível ler as configurações de e-mail em `st.secrets`."
+
+    if not remetente or not senha_app:
+        return None, None, (
+            "Credenciais `GMAIL_USER` e/ou `GMAIL_APP_PASSWORD` não configuradas em `st.secrets`."
+        )
+
+    return remetente, senha_app, ""
+
+
+def _montar_email_exclusao(
+    remetente: str,
+    destinatario_email: str,
+    nome_usuario: str,
+) -> EmailMessage:
+    nome_limpo = _normalizar_espacos(nome_usuario)
+    nome_esc = html.escape(nome_limpo)
+    data_envio = datetime.now(FUSO_BAHIA).strftime("%d/%m/%Y às %H:%M")
+
+    corpo_texto = (
+        f"Olá, Dr(a). {nome_limpo},\n\n"
+        "Confirmamos que a sua solicitação de exclusão de cadastro foi processada com sucesso.\n"
+        "- Seu acesso ao portal foi bloqueado permanentemente.\n"
+        "- Seus dados de contato foram protegidos em conformidade com a LGPD.\n\n"
+        f"Este é um e-mail automático gerado pelo SAAP-WEB em {data_envio} (horário da Bahia)."
+    )
+
+    corpo_html = f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="UTF-8"></head>
+<body style="font-family: Arial, sans-serif; color: #333333; padding: 20px;">
+    <div style="max-width: 600px; margin: auto; border: 1px solid #dee2e6; border-radius: 10px; padding: 24px;">
+        <h2 style="color: #002B7F; margin-top: 0;">SAAP - WEB | Portal de Advogados (CPFS)</h2>
+        <hr style="border: 0; border-top: 1px solid #ccc; margin: 15px 0;">
+        <p>Olá, <strong>Dr(a). {nome_esc}</strong>,</p>
+        <p>Confirmamos que a sua solicitação de <strong>exclusão de cadastro</strong> foi processada com sucesso.</p>
+        <p><strong>O que isso significa?</strong></p>
+        <ul>
+            <li>Seu acesso ao portal foi <strong>bloqueado permanentemente</strong>.</li>
+            <li>Os dados de contato foram protegidos/anonimizados em conformidade com a LGPD.</li>
+        </ul>
+        <p style="font-size: 0.9rem; color: #666; margin-top: 24px;">
+            Este é um e-mail automático gerado pelo SAAP-WEB em {data_envio} (horário da Bahia).
+        </p>
+    </div>
+</body>
+</html>"""
+
+    msg = EmailMessage()
+    msg["From"] = formataddr(("SAAP - Agendamento Advocacia", remetente))
+    msg["To"] = destinatario_email
+    msg["Subject"] = "SAAP-WEB (Advogados) - Confirmação de Exclusão de Cadastro (LGPD)"
+    msg.set_content(corpo_texto)
+    msg.add_alternative(corpo_html, subtype="html")
+    return msg
+
+
+def _enviar_email_confirmacao_exclusao(
+    destinatario_email: str,
+    nome_usuario: str,
+) -> tuple[bool, str]:
+    if not _validar_email(destinatario_email):
+        return False, "Endereço de e-mail inválido."
+
+    remetente, senha_app, erro_cfg = _obter_config_email()
+    if erro_cfg:
+        print(f"[ERRO CONFIG EMAIL EXCLUSAO] {erro_cfg}")
+        return False, erro_cfg
+
+    msg = _montar_email_exclusao(
+        remetente=remetente,
+        destinatario_email=destinatario_email,
+        nome_usuario=nome_usuario,
+    )
+
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as servidor:
+            servidor.ehlo()
+            servidor.starttls()
+            servidor.ehlo()
+            servidor.login(remetente, senha_app)
+            servidor.send_message(msg)
+        return True, ""
+    except smtplib.SMTPAuthenticationError as exc:
+        print(f"[ERRO SMTP AUTH EXCLUSAO] {exc}")
+        return False, (
+            "Falha de autenticação no servidor de e-mail. Verifique se `GMAIL_APP_PASSWORD` "
+            "é uma Senha de App válida (16 caracteres) com verificação em 2 etapas ativa."
+        )
+    except Exception as exc:
+        print(f"[ERRO SMTP EXCLUSAO] {exc}")
+        return False, "Falha na comunicação com o servidor de e-mail."
 
 
 def obter_supabase() -> Client | None:
@@ -87,6 +230,53 @@ def _carregar_modulo_login():
     return None, "Arquivo acesso_LOGIN_ADV.py não encontrado em rotinas/ nem na raiz."
 
 
+def _obter_usuario_logado_ativo() -> dict | None:
+    usuario = st.session_state.get("usuario_logado")
+    if not usuario:
+        return None
+    if not isinstance(usuario, dict):
+        st.session_state.pop("usuario_logado", None)
+        return None
+
+    status_sessao = str(usuario.get("status") or "").strip().upper()
+    if status_sessao != STATUS_ATIVO:
+        st.session_state.pop("usuario_logado", None)
+        return None
+
+    return usuario
+
+
+def _exibir_advogado_autenticado(usuario: dict) -> None:
+    nome_adv = _normalizar_espacos(usuario.get("nome")) or "Advogado(a)"
+    oab = _normalizar_espacos(usuario.get("oab"))
+    email = str(usuario.get("email") or "").strip().lower()
+    detalhes = []
+    if oab:
+        detalhes.append(f"OAB: {html.escape(oab)}")
+    if email:
+        detalhes.append(f"E-mail: {html.escape(email)}")
+    sufixo = f" ({' | '.join(detalhes)})" if detalhes else ""
+    st.markdown(
+        "<p style='text-align: center; font-size: 1.1rem; line-height: 1.5; "
+        "margin: 0 0 1.1rem 0; padding: 0 0.5rem; color: inherit;'>"
+        f"Advogado(a) autenticado(a): <strong>Dr(a). {html.escape(nome_adv)}</strong>{sufixo}"
+        "</p>",
+        unsafe_allow_html=True,
+    )
+
+
+def _priorizar_registro_ativo(registros: list[dict]) -> dict:
+    prioridade = {STATUS_ATIVO: 0, STATUS_PENDENTE: 1}
+    ordenados = sorted(
+        registros,
+        key=lambda item: (
+            prioridade.get(str(item.get("status") or "").strip().upper(), 2),
+            -(int(item["num_reg"]) if str(item.get("num_reg", "")).isdigit() else 0),
+        ),
+    )
+    return ordenados[0]
+
+
 def _buscar_advogado(
     supabase: Client,
     usuario: dict,
@@ -101,13 +291,14 @@ def _buscar_advogado(
             .execute()
         )
         if res.data:
-            return res.data[0], "num_reg", res.data[0].get("num_reg")
+            row = res.data[0]
+            return row, "num_reg", row.get("num_reg")
 
     cpf_bruto = str(usuario.get("cpf") or "").strip()
     if cpf_bruto:
-        digitos = _so_digitos(cpf_bruto)
+        digitos = _apenas_digitos(cpf_bruto)
         candidatos = []
-        for item in (cpf_bruto, _formatar_cpf(digitos), digitos):
+        for item in (digitos, cpf_bruto, _formatar_cpf(digitos)):
             if item and item not in candidatos:
                 candidatos.append(item)
         for cand in candidatos:
@@ -115,27 +306,35 @@ def _buscar_advogado(
                 supabase.table(TABELA_ADVOGADOS)
                 .select("*")
                 .eq("cpf", cand)
-                .limit(1)
+                .order("num_reg", desc=True)
+                .limit(20)
                 .execute()
             )
             if res.data:
-                row = res.data[0]
-                campo_id = "num_reg" if "num_reg" in row and row.get("num_reg") is not None else "cpf"
+                row = _priorizar_registro_ativo(res.data)
+                campo_id = "num_reg" if row.get("num_reg") is not None else "cpf"
                 return row, campo_id, row.get(campo_id)
 
-    oab = _normalizar_espacos(usuario.get("oab"))
-    if oab:
-        res = (
-            supabase.table(TABELA_ADVOGADOS)
-            .select("*")
-            .eq("oab", oab)
-            .limit(1)
-            .execute()
-        )
-        if res.data:
-            row = res.data[0]
-            campo_id = "num_reg" if "num_reg" in row and row.get("num_reg") is not None else "oab"
-            return row, campo_id, row.get(campo_id)
+    oab_bruta = _normalizar_espacos(usuario.get("oab"))
+    if oab_bruta:
+        oab_valida, oab_padrao = _normalizar_e_validar_oab(oab_bruta)
+        candidatos_oab = []
+        for item in (oab_padrao if oab_valida else "", oab_bruta):
+            if item and item not in candidatos_oab:
+                candidatos_oab.append(item)
+        for cand in candidatos_oab:
+            res = (
+                supabase.table(TABELA_ADVOGADOS)
+                .select("*")
+                .eq("oab", cand)
+                .order("num_reg", desc=True)
+                .limit(20)
+                .execute()
+            )
+            if res.data:
+                row = _priorizar_registro_ativo(res.data)
+                campo_id = "num_reg" if row.get("num_reg") is not None else "oab"
+                return row, campo_id, row.get(campo_id)
 
     email = str(usuario.get("email") or "").strip().lower()
     if email:
@@ -143,12 +342,13 @@ def _buscar_advogado(
             supabase.table(TABELA_ADVOGADOS)
             .select("*")
             .eq("email", email)
-            .limit(1)
+            .order("num_reg", desc=True)
+            .limit(20)
             .execute()
         )
         if res.data:
-            row = res.data[0]
-            campo_id = "num_reg" if "num_reg" in row and row.get("num_reg") is not None else "email"
+            row = _priorizar_registro_ativo(res.data)
+            campo_id = "num_reg" if row.get("num_reg") is not None else "email"
             return row, campo_id, row.get(campo_id)
 
     return None, None, None
@@ -197,80 +397,71 @@ def capturar_ip_usuario() -> str:
     return "IP não mapeado"
 
 
-def enviar_email_confirmacao_exclusao(
-    destinatario_email: str,
-    nome_usuario: str,
-) -> tuple[bool, str | None]:
-    if not _validar_email(destinatario_email):
-        return False, "Endereço de e-mail inválido."
+def _ativar_enter_exclusao() -> None:
+    st.iframe(
+        """
+        <script>
+        (function() {
+            try {
+                if (window.frameElement) {
+                    window.frameElement.style.display = "none";
+                    const cont = window.frameElement.closest('[data-testid="stElementContainer"]');
+                    if (cont && !cont.querySelector("input, button")) {
+                        cont.style.display = "none";
+                    }
+                }
+            } catch (e) {}
 
-    try:
-        remetente = str(st.secrets.get("GMAIL_USER", "")).strip()
-        senha_raw = str(st.secrets.get("GMAIL_APP_PASSWORD", "")).strip()
-        senha_app = re.sub(r"\s+", "", senha_raw)
-    except Exception as exc:
-        print(f"[ERRO LEITURA SECRETS SMTP EXCLUSAO] {exc}")
-        return False, "Não foi possível ler as credenciais SMTP em st.secrets."
+            const doc = window.parent.document;
+            if (doc._enterExclusaoFormBound) return;
+            doc._enterExclusaoFormBound = true;
 
-    if not remetente or not senha_app:
-        return (
-            False,
-            "Credenciais SMTP não configuradas em st.secrets (GMAIL_USER / GMAIL_APP_PASSWORD).",
-        )
+            function ehFormExclusaoCpf(form) {
+                if (!form) return false;
+                return !!form.querySelector('.saap-form-exclusao-cpf-marker');
+            }
 
-    nome_esc = html.escape(_normalizar_espacos(nome_usuario))
-    assunto = "SAAP-WEB (Advogados) - Confirmação de Exclusão de Cadastro (LGPD)"
+            doc.addEventListener("keydown", function(e) {
+                if (e.key !== "Enter" || e.isComposing) return;
+                const el = e.target;
+                if (!el || el.tagName !== "INPUT") return;
+                if (
+                    el.type === "checkbox" ||
+                    el.type === "radio" ||
+                    el.type === "submit" ||
+                    el.type === "button" ||
+                    el.type === "hidden" ||
+                    el.readOnly
+                ) return;
 
-    corpo_texto = (
-        f"Olá, Dr(a). {_normalizar_espacos(nome_usuario)},\n\n"
-        "Confirmamos que a sua solicitação de exclusão de cadastro foi processada com sucesso.\n"
-        "- Seu acesso ao portal foi bloqueado permanentemente.\n"
-        "- Seus dados de contato foram protegidos em conformidade com a LGPD.\n\n"
-        "Este é um e-mail automático gerado pelo SAAP-WEB."
+                const form = el.closest('[data-testid="stForm"]');
+                if (!ehFormExclusaoCpf(form)) return;
+
+                e.preventDefault();
+                e.stopImmediatePropagation();
+
+                if (e.repeat) return;
+                const agora = Date.now();
+                if (form._lastEnterExclusaoSubmit && agora - form._lastEnterExclusaoSubmit < 600) return;
+                form._lastEnterExclusaoSubmit = agora;
+
+                const botoes = Array.from(form.querySelectorAll('[data-testid="stFormSubmitButton"] button'));
+                const btnFinalizar = botoes.find(b => (b.textContent || "").toLowerCase().includes("finalizar e excluir"));
+                if (!btnFinalizar || btnFinalizar.disabled) return;
+
+                el.blur();
+                setTimeout(function() {
+                    if (doc.body.contains(btnFinalizar) && !btnFinalizar.disabled) {
+                        btnFinalizar.click();
+                    }
+                }, 60);
+            }, true);
+        })();
+        </script>
+        """,
+        height=1,
+        width=1,
     )
-
-    corpo_html = (
-        "<!DOCTYPE html>"
-        "<html lang='pt-BR'>"
-        "<head><meta charset='UTF-8'></head>"
-        "<body style='font-family: Arial, sans-serif; color: #333333; padding: 20px;'>"
-        "<div style='max-width: 600px; margin: auto; border: 1px solid #dee2e6; border-radius: 10px; padding: 24px;'>"
-        "<h2 style='color: #002B7F; margin-top: 0;'>SAAP - WEB | Portal de Advogados (CPFS)</h2>"
-        "<hr style='border: 0; border-top: 1px solid #ccc; margin: 15px 0;'>"
-        f"<p>Olá, <strong>Dr(a). {nome_esc}</strong>,</p>"
-        "<p>Confirmamos que a sua solicitação de <strong>exclusão de cadastro</strong> foi processada com sucesso.</p>"
-        "<p><strong>O que isso significa?</strong></p>"
-        "<ul>"
-        "<li>Seu acesso ao portal foi <strong>bloqueado permanentemente</strong>.</li>"
-        "<li>Os dados de contato foram protegidos/anonimizados em conformidade com a LGPD.</li>"
-        "</ul>"
-        "<p style='font-size: 0.9rem; color: #666; margin-top: 24px;'>"
-        f"Este é um e-mail automático gerado pelo SAAP-WEB em {datetime.now(FUSO_BAHIA).strftime('%d/%m/%Y às %H:%M')} (horário da Bahia)."
-        "</p>"
-        "</div></body></html>"
-    )
-
-    msg = EmailMessage()
-    msg["From"] = formataddr(("SAAP - Agendamento Advocacia", remetente))
-    msg["To"] = destinatario_email
-    msg["Subject"] = assunto
-    msg.set_content(corpo_texto)
-    msg.add_alternative(corpo_html, subtype="html")
-
-    try:
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as servidor:
-            servidor.ehlo()
-            servidor.starttls()
-            servidor.ehlo()
-            servidor.login(remetente, senha_app)
-            servidor.send_message(msg)
-        return True, None
-    except smtplib.SMTPAuthenticationError as exc:
-        print(f"[ERRO SMTP AUTH EXCLUSAO] {exc}")
-        return False, "Falha de autenticação no servidor de e-mail (verifique GMAIL_USER e GMAIL_APP_PASSWORD)."
-    except Exception as exc:
-        print(f"[ERRO SMTP EXCLUSAO] {exc}")
-        return False, "Falha ao enviar e-mail de confirmação."
 
 
 def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
@@ -279,12 +470,7 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
         unsafe_allow_html=True,
     )
 
-    usuario_atual = st.session_state.get("usuario_logado")
-    if usuario_atual:
-        status_sessao = str(usuario_atual.get("status") or "").strip().upper()
-        if status_sessao and status_sessao != STATUS_ATIVO:
-            usuario_atual = None
-            st.session_state.pop("usuario_logado", None)
+    usuario_atual = _obter_usuario_logado_ativo()
 
     if not usuario_atual:
         st.session_state["etapa_cpf_exclusao"] = False
@@ -303,6 +489,7 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
     if not supabase:
         return
 
+    _exibir_advogado_autenticado(usuario_atual)
     nome_usuario_logado = _normalizar_espacos(usuario_atual.get("nome")) or "Advogado(a)"
 
     st.warning(
@@ -317,13 +504,12 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
         )
         btn_enviar = st.form_submit_button(
             "Confirmar Exclusão da Conta",
-            type="primary",
             width="stretch",
         )
 
     if btn_enviar:
         if not confirmacao_responsabilidade:
-            st.error("⚠️ Você deve marcar a caixa de ciência e responsabilidade para prosseguir.")
+            st.warning("⚠️ Você deve marcar a caixa de ciência e responsabilidade para prosseguir.")
             st.session_state["etapa_cpf_exclusao"] = False
         else:
             st.session_state["etapa_cpf_exclusao"] = True
@@ -332,20 +518,23 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
         return
 
     with st.form("form_cpf_exclusao_adv"):
+        st.markdown('<div class="saap-form-exclusao-cpf-marker" style="display:none;"></div>', unsafe_allow_html=True)
         cpf_digitado = st.text_input(
             "Digite o seu CPF para finalizar a exclusão:",
             placeholder="000.000.000-00",
             max_chars=14,
+            autocomplete="off",
         )
         col_fin, col_canc = st.columns(2, gap="small")
         with col_fin:
             btn_finalizar = st.form_submit_button(
                 "Finalizar e Excluir Definitivamente",
-                type="primary",
                 width="stretch",
             )
         with col_canc:
             btn_cancelar = st.form_submit_button("Cancelar", width="stretch")
+
+    _ativar_enter_exclusao()
 
     if btn_cancelar:
         st.session_state["etapa_cpf_exclusao"] = False
@@ -354,8 +543,8 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
     if not btn_finalizar:
         return
 
-    digitos_digitados = _so_digitos(cpf_digitado)
-    if len(digitos_digitados) != 11:
+    digitos_digitados = _apenas_digitos(cpf_digitado)
+    if len(digitos_digitados) != 11 or not _validar_cpf_digitos(digitos_digitados):
         st.warning("⚠️ Por favor, digite um CPF válido com 11 dígitos.")
         return
 
@@ -371,7 +560,7 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
         return
 
     cpf_cadastro = str(dados_usuario.get("cpf") or "").strip()
-    if digitos_digitados != _so_digitos(cpf_cadastro):
+    if not cpf_cadastro or digitos_digitados != _apenas_digitos(cpf_cadastro):
         st.error("❌ O CPF digitado não confere com o CPF da sessão atual.")
         return
 
@@ -400,17 +589,10 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
             dados_inativacao["rg"] = _cifrar_valor(fernet_client, rg_original) if rg_original else ""
         if "telefone" in dados_usuario:
             dados_inativacao["telefone"] = _cifrar_valor(fernet_client, telefone_original) if telefone_original else ""
-
-        campo_senha = (
-            "senha_hash"
-            if "senha_hash" in dados_usuario and "senha" not in dados_usuario
-            else "senha"
-        )
-        if campo_senha in dados_usuario:
-            dados_inativacao[campo_senha] = bcrypt.hashpw(
+        if "senha" in dados_usuario:
+            dados_inativacao["senha"] = bcrypt.hashpw(
                 secrets.token_bytes(32), bcrypt.gensalt()
             ).decode("utf-8")
-
         if "data_exclusao" in dados_usuario:
             dados_inativacao["data_exclusao"] = datetime.now(timezone.utc).isoformat()
         if "ip_exclusao" in dados_usuario:
@@ -435,13 +617,16 @@ def render_exclusao_cadastro(supabase_client: Client | None = None) -> None:
 
         email_enviado = True
         if email_original and _validar_email(email_original) and not email_original.startswith("gAAAAA"):
-            email_enviado, erro_email = enviar_email_confirmacao_exclusao(email_original, nome_reduzido)
+            email_enviado, erro_email = _enviar_email_confirmacao_exclusao(email_original, nome_reduzido)
             if not email_enviado:
                 print(f"[AVISO ENVIO EMAIL EXCLUSAO] {erro_email}")
 
         st.session_state.pop("usuario_logado", None)
         st.session_state.pop("ultimo_agendamento", None)
         st.session_state.pop("agenda_data_exibida", None)
+        st.session_state.pop("login_tentativas_falhas", None)
+        st.session_state.pop("login_bloqueio_expira", None)
+        st.session_state.pop("chk_alterar_senha_adv", None)
         st.session_state["etapa_cpf_exclusao"] = False
         st.session_state["pagina"] = "menu"
         st.query_params.clear()

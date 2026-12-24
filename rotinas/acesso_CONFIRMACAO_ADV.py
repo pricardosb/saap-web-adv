@@ -18,8 +18,11 @@ def _validar_email(email: str) -> bool:
 
 def obter_supabase() -> Client | None:
     try:
-        url = st.secrets["SUPABASE_URL"]
-        key = st.secrets["SUPABASE_KEY"]
+        url = str(st.secrets["SUPABASE_URL"]).strip()
+        key = str(st.secrets["SUPABASE_KEY"]).strip()
+        if not url or not key:
+            st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
+            return None
         return create_client(url, key)
     except KeyError:
         st.error("❌ Credenciais do Supabase não configuradas no st.secrets.")
@@ -44,9 +47,9 @@ def _verificar_senha(senha_digitada: str, senha_hash: str) -> bool:
 
 def _buscar_email_pendente_por_token(supabase: Client, token_url: str) -> str:
     candidatos_token = [token_url]
-    token_lower = token_url.lower()
-    if token_lower != token_url:
-        candidatos_token.append(token_lower)
+    for variante in (token_url.lower(), token_url.upper()):
+        if variante != token_url and variante not in candidatos_token:
+            candidatos_token.append(variante)
 
     for tok in candidatos_token:
         try:
@@ -282,4 +285,80 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
         registros = resposta.data if resposta.data else []
 
         if not registros:
-            st.error("❌ E-mail
+            st.error("❌ E-mail não encontrado na base de advogados cadastrados.")
+            return
+
+        token_alvo_norm = token_alvo.lower()
+        pendentes = [
+            reg
+            for reg in registros
+            if str(reg.get("status") or "").strip().upper() == STATUS_PENDENTE
+        ]
+        correspondencias_token = [
+            reg
+            for reg in pendentes
+            if reg.get("token")
+            and secrets.compare_digest(
+                str(reg.get("token")).strip().lower(),
+                token_alvo_norm,
+            )
+        ]
+
+        if not correspondencias_token:
+            if not pendentes and any(
+                str(reg.get("status") or "").strip().upper() == STATUS_ATIVO
+                for reg in registros
+            ):
+                st.info(
+                    "ℹ️ Este cadastro já está **ATIVO**. "
+                    "Você já pode acessar o sistema normalmente pela opção **AGENDAMENTO**."
+                )
+            else:
+                st.error(
+                    "❌ Token de ativação inválido ou já utilizado. "
+                    "Verifique o código recebido em seu e-mail."
+                )
+            return
+
+        registro_valido = None
+        for reg in correspondencias_token:
+            senha_hash = str(reg.get("senha") or "").strip()
+            if _verificar_senha(senha_digitada, senha_hash):
+                registro_valido = reg
+                break
+
+        if not registro_valido:
+            st.error("❌ Senha incorreta. Informe a mesma senha definida no cadastro.")
+            return
+
+        num_reg_alvo = registro_valido.get("num_reg")
+        if num_reg_alvo is None:
+            st.error("❌ Não foi possível identificar o registro para ativação.")
+            return
+
+        res_update = (
+            supabase.table(TABELA_ADVOGADOS)
+            .update({"status": STATUS_ATIVO, "token": None})
+            .eq("num_reg", num_reg_alvo)
+            .eq("status", STATUS_PENDENTE)
+            .execute()
+        )
+        if not res_update.data:
+            st.error(
+                "❌ Não foi possível concluir a ativação no banco de dados. "
+                "Tente novamente ou contate o administrador."
+            )
+            return
+
+        st.session_state["ativacao_concluida"] = True
+        st.session_state["ultimo_token_ativado"] = token_alvo
+        st.query_params.clear()
+        st.toast("Cadastro ativado com sucesso!", icon="✅")
+        st.rerun()
+
+    except Exception as exc:
+        print(f"[ERRO CONFIRMACAO SUPABASE] {exc}")
+        st.error(
+            "❌ Erro ao confirmar o cadastro no Supabase. "
+            "Tente novamente ou contate o administrador."
+        )
