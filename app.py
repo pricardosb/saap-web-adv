@@ -526,4 +526,108 @@ elif st.session_state["pagina"] == "menu":
         with st.popover("PRIMEIRO ACESSO", width="stretch"):
             st.markdown('<div class="saap-menu-popover-marker"></div>', unsafe_allow_html=True)
             if st.button("Cadastrar Dados Pessoais", key="menu_pop_cadastrar", width="stretch"):
-                realizar_navegacao("cadastrar_
+                realizar_navegacao("cadastrar_acesso")
+    _, col1, col2, col3, _ = st.columns([0.5, 2, 2, 2, 0.5], vertical_alignment="center")
+
+    with col1:
+        st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
+        with st.popover("PRIMEIRO ACESSO", width="stretch"):
+            st.markdown('<div class="saap-menu-popover-marker"></div>', unsafe_allow_html=True)
+            if st.button("Cadastrar Dados Pessoais", key="menu_pop_cadastrar", width="stretch"):
+                realizar_navegacao("cadastrar_acesso")
+            if st.button("Confirmar Cadastro - ATIVAR", key="menu_pop_confirmar", width="stretch"):
+                realizar_navegacao("confirmar_acesso")
+            if st.button("Alterar Cadastro", key="menu_pop_alterar", width="stretch"):
+                realizar_navegacao("alterar_cadastro")
+            if st.button("Esqueci a Senha", key="menu_pop_esqueci", width="stretch"):
+                realizar_navegacao("esqueci_senha")
+            if st.button("Excluir Cadastro", key="menu_pop_excluir", width="stretch"):
+                realizar_navegacao("excluir_cadastro")
+
+    with col2:
+        st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
+        if st.button("AGENDAMENTO", key="menu_btn_agendamento", width="stretch"):
+            realizar_navegacao("agenda_adv")
+
+    with col3:
+        st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
+        if st.button("SAIR", key="menu_btn_sair", width="stretch"):
+            _limpar_sessao_local()
+            st.session_state["pagina"] = "menu"
+            st.session_state["pagina_fechada"] = True
+            st.query_params.clear()
+            st.rerun()
+
+# --- ROTEAMENTO DAS PÁGINAS ---
+else:
+    pagina_atual = st.session_state["pagina"]
+
+    st.markdown('<div class="btn-voltar-fixo"></div>', unsafe_allow_html=True)
+    if st.button("⬅️ VOLTAR AO MENU", key=f"btn_voltar_{pagina_atual}", width="stretch"):
+        voltar_ao_menu_com_reload()
+
+    st.markdown("<div style='margin-top: 3.5rem;'></div>", unsafe_allow_html=True)
+
+    if pagina_atual == "cadastrar_acesso":
+        fn = getattr(acesso_CADASTRO_ADV, "render_cadastrar_acesso", None)
+        if callable(fn):
+            supabase_client = obter_supabase()
+            if supabase_client:
+                try:
+                    fn(supabase_client)
+                except Exception as exc:
+                    print(f"[ERRO ROTINA cadastrar_acesso] {exc}")
+                    st.error("❌ Erro ao carregar a rotina de cadastro.")
+            else:
+                st.error("❌ Falha na conexão com o Supabase.")
+        else:
+            st.error("❌ Rotina de cadastro indisponível no momento.")
+
+    elif pagina_atual == "confirmar_acesso":
+        fn = getattr(acesso_CONFIRMACAO_ADV, "render_confirmar_acesso", None)
+        if callable(fn):
+            supabase_client = obter_supabase()
+            if supabase_client:
+                try:
+                    fn(supabase_client)
+                except Exception as exc:
+                    print(f"[ERRO ROTINA confirmar_acesso] {exc}")
+                    st.error("❌ Erro ao carregar a rotina de confirmação.")
+            else:
+                st.error("❌ Falha na conexão com o Supabase.")
+        else:
+            st.info("🚧 Módulo de confirmação indisponível no momento.")
+
+    elif pagina_atual == "excluir_cadastro":
+        fn = getattr(acesso_EXCLUSAO_ADV, "render_exclusao_cadastro", None)
+        if callable(fn):
+            supabase_client = obter_supabase()
+            if supabase_client:
+                try:
+                    fn(supabase_client)
+                except Exception as exc:
+                    print(f"[ERRO ROTINA excluir_cadastro] {exc}")
+                    st.error("❌ Erro ao carregar a rotina de exclusão.")
+            else:
+                st.error("❌ Falha na conexão com o Supabase.")
+        else:
+            st.info("🚧 Módulo de exclusão indisponível no momento.")
+
+    elif pagina_atual in ["alterar_cadastro", "esqueci_senha"]:
+        nome_amigavel = pagina_atual.replace("_", " ").title()
+        st.info(f"🚧 Rotina **{nome_amigavel}** em desenvolvimento.")
+
+    elif pagina_atual == "agenda_adv":
+        fn = getattr(acesso_AGENDA_ADV, "render_agendamento_adv", None)
+        if callable(fn):
+            supabase_client = obter_supabase()
+            if supabase_client:
+                try:
+                    fn(supabase_client)
+                except Exception as exc:
+                    print(f"[ERRO ROTINA agenda_adv] {exc}")
+                    st.error("❌ Erro ao carregar a rotina de agendamento.")
+            else:
+                st.error("❌ Falha na conexão com o Supabase.")
+        else:
+            st.error("❌ Rotina de agendamento indisponível no momento.")
