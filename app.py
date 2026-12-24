@@ -39,6 +39,7 @@ def _carregar_rotina(nome_modulo: str):
 
 acesso_CADASTRO_ADV = _carregar_rotina("acesso_CADASTRO_ADV")
 acesso_CONFIRMACAO_ADV = _carregar_rotina("acesso_CONFIRMACAO_ADV")
+acesso_ALTERACAO_ADV = _carregar_rotina("acesso_ALTERACAO_ADV")
 acesso_EXCLUSAO_ADV = _carregar_rotina("acesso_EXCLUSAO_ADV")
 acesso_AGENDA_ADV = _carregar_rotina("acesso_AGENDA_ADV")
 
@@ -96,6 +97,8 @@ def _limpar_sessao_local() -> None:
     st.session_state.pop("agenda_data_exibida", None)
     st.session_state.pop("login_tentativas_falhas", None)
     st.session_state.pop("login_bloqueio_expira", None)
+    st.session_state.pop("etapa_cpf_exclusao", None)
+    st.session_state.pop("chk_alterar_senha_adv", None)
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
 
 
@@ -518,6 +521,24 @@ else:
         else:
             st.info("🚧 Módulo de confirmação indisponível no momento.")
 
+    elif pagina_atual == "alterar_cadastro":
+        fn = getattr(acesso_ALTERACAO_ADV, "render_atualizar_cadastro", None)
+        if callable(fn):
+            supabase_client = obter_supabase()
+            if supabase_client:
+                try:
+                    fn(supabase_client)
+                except Exception as exc:
+                    print(f"[ERRO ROTINA alterar_cadastro] {exc}")
+                    st.error("❌ Erro ao carregar a rotina de alteração cadastral.")
+            else:
+                st.error("❌ Falha na conexão com o Supabase.")
+        else:
+            st.info("🚧 Módulo de alteração cadastral indisponível no momento.")
+
+    elif pagina_atual == "esqueci_senha":
+        st.info("🚧 Rotina **Esqueci Senha** em desenvolvimento.")
+
     elif pagina_atual == "excluir_cadastro":
         fn = getattr(acesso_EXCLUSAO_ADV, "render_exclusao_cadastro", None)
         if callable(fn):
@@ -532,10 +553,6 @@ else:
                 st.error("❌ Falha na conexão com o Supabase.")
         else:
             st.info("🚧 Módulo de exclusão indisponível no momento.")
-
-    elif pagina_atual in ["alterar_cadastro", "esqueci_senha"]:
-        nome_amigavel = pagina_atual.replace("_", " ").title()
-        st.info(f"🚧 Rotina **{nome_amigavel}** em desenvolvimento.")
 
     elif pagina_atual == "agenda_adv":
         fn = getattr(acesso_AGENDA_ADV, "render_agendamento_adv", None)
