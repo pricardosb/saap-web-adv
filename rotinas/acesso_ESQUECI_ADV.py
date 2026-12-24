@@ -303,33 +303,6 @@ def obter_supabase() -> Client | None:
         return None
 
 
-def _buscar_email_pendente_por_token(supabase: Client, token_url: str) -> str:
-    candidatos_token = [token_url]
-    for variante in (token_url.lower(), token_url.upper()):
-        if variante != token_url and variante not in candidatos_token:
-            candidatos_token.append(variante)
-
-    for tok in candidatos_token:
-        try:
-            res_email = (
-                supabase.table(TABELA_ADVOGADOS)
-                .select("email")
-                .eq("token", tok)
-                .eq("status", STATUS_PENDENTE)
-                .order("num_reg", desc=True)
-                .limit(1)
-                .execute()
-            )
-            if res_email.data:
-                email_encontrado = str(res_email.data[0].get("email") or "").strip().lower()
-                if email_encontrado:
-                    return email_encontrado
-        except Exception as exc:
-            print(f"[ERRO BUSCA EMAIL ESQUECI POR TOKEN] {exc}")
-            break
-    return ""
-
-
 def _priorizar_registro(registros: list[dict]) -> dict:
     prioridade = {STATUS_ATIVO: 0, STATUS_PENDENTE: 1}
     ordenados = sorted(
@@ -342,10 +315,114 @@ def _priorizar_registro(registros: list[dict]) -> dict:
     return ordenados[0]
 
 
+def _buscar_registros_por_login(supabase: Client, identificador_bruto: str) -> tuple[str | None, list[dict]]:
+    campo_busca, valor_busca = _identificar_credencial(identificador_bruto)
+    if not campo_busca:
+        return None, []
+    resposta = (
+        supabase.table(TABELA_ADVOGADOS)
+        .select("num_reg, nome, oab, cpf, email, token, status")
+        .eq(campo_busca, valor_busca)
+        .order("num_reg", desc=True)
+        .limit(20)
+        .execute()
+    )
+    return campo_busca, (resposta.data if resposta.data else [])
+
+
+def _buscar_login_pendente_por_token(supabase: Client, token_url: str) -> str:
+    candidatos_token = [token_url]
+    for variante in (token_url.lower(), token_url.upper()):
+        if variante != token_url and variante not in candidatos_token:
+            candidatos_token.append(variante)
+
+    for tok in candidatos_token:
+        try:
+            res = (
+                supabase.table(TABELA_ADVOGADOS)
+                .select("email, oab, cpf")
+                .eq("token", tok)
+                .eq("status", STATUS_PENDENTE)
+                .order("num_reg", desc=True)
+                .limit(1)
+                .execute()
+            )
+            if res.data:
+                reg = res.data[0]
+                email_encontrado = str(reg.get("email") or "").strip().lower()
+                if email_encontrado:
+                    return email_encontrado
+                oab_encontrada = str(reg.get("oab") or "").strip().upper()
+                if oab_encontrada:
+                    return oab_encontrada
+                cpf_encontrado = _apenas_digitos(reg.get("cpf"))
+                if cpf_encontrado:
+                    return cpf_encontrado
+        except Exception as exc:
+            print(f"[ERRO BUSCA LOGIN ESQUECI POR TOKEN] {exc}")
+            break
+    return ""
+
+
+def _gerar_e_salvar_token_recuperacao(
+    supabase: Client,
+    identificador_bruto: str,
+) -> tuple[bool, str, str]:
+    campo_busca, registros = _buscar_registros_por_login(supabase, identificador_bruto)
+    if not campo_busca:
+        return False, "❌ Informe um e-mail, OAB (ex.: BA12345) ou CPF válido.", ""
+
+    if not registros:
+        msgs = {
+            "email": "E-mail não encontrado",
+            "oab": "OAB não encontrada",
+            "cpf": "CPF não encontrado",
+        }
+        return False, f"❌ {msgs[campo_busca]} na base de advogados cadastrados.", ""
+
+    usuario_alvo = _priorizar_registro(registros)
+    status_atual = str(usuario_alvo.get("status") or "").strip().upper()
+    if status_atual not in (STATUS_ATIVO, STATUS_PENDENTE):
+        return False, "⚠️ Seu cadastro está inativo/bloqueado. Contate o administrador.", ""
+
+    email_destino = str(usuario_alvo.get("email") or "").strip().lower()
+    if not _validar_email(email_destino):
+        return False, "❌ Nenhum e-mail válido encontrado para este cadastro.", ""
+
+    nome_adv = _normalizar_espacos(usuario_alvo.get("nome"))
+    oab_adv = _normalizar_espacos(usuario_alvo.get("oab"))
+    num_reg_alvo = usuario_alvo.get("num_reg")
+    novo_token = _gerar_token()
+
+    enviado_ok, erro_email = _enviar_email_recuperacao(
+        destinatario=email_destino,
+        nome=nome_adv,
+        oab=oab_adv,
+        token=novo_token,
+    )
+    if not enviado_ok:
+        return False, f"❌ Não foi possível enviar o e-mail com o token: {erro_email}", ""
+
+    res_update = (
+        supabase.table(TABELA_ADVOGADOS)
+        .update({"token": novo_token, "status": STATUS_PENDENTE})
+        .eq("num_reg", num_reg_alvo)
+        .execute()
+    )
+    if not res_update.data:
+        return False, "❌ Não foi possível salvar o token de recuperação no banco de dados.", ""
+
+    st.session_state.pop("usuario_logado", None)
+    st.session_state.pop("ultimo_agendamento", None)
+    st.session_state.pop("agenda_data_exibida", None)
+    return True, email_destino, novo_token
+
+
 def _voltar_ao_menu() -> None:
     st.session_state["esqueci_senha_concluida"] = False
     st.session_state.pop("esqueci_etapa", None)
-    st.session_state.pop("esqueci_email_alvo", None)
+    st.session_state.pop("esqueci_login_alvo", None)
+    st.session_state.pop("esqueci_token_gerado", None)
     st.session_state.pop("ultimo_token_redefinido", None)
     st.session_state["pagina"] = "menu"
     st.query_params.clear()
@@ -355,7 +432,8 @@ def _voltar_ao_menu() -> None:
 def _limpar_parametros_redefinicao() -> None:
     st.session_state["esqueci_senha_concluida"] = False
     st.session_state["esqueci_etapa"] = "solicitar"
-    st.session_state.pop("esqueci_email_alvo", None)
+    st.session_state.pop("esqueci_login_alvo", None)
+    st.session_state.pop("esqueci_token_gerado", None)
     st.session_state.pop("ultimo_token_redefinido", None)
     st.session_state["pagina"] = "esqueci_senha"
     st.query_params.clear()
@@ -457,9 +535,12 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
         st.session_state["esqueci_senha_concluida"] = False
 
     token_url = str(st.query_params.get("token", "")).strip()
-    email_url = str(
-        st.query_params.get("email") or st.query_params.get("mail") or ""
-    ).strip().lower()
+    login_url = str(
+        st.query_params.get("email")
+        or st.query_params.get("mail")
+        or st.query_params.get("login")
+        or ""
+    ).strip()
 
     ultimo_token_redefinido = str(st.session_state.get("ultimo_token_redefinido") or "").strip().lower()
     if (
@@ -483,14 +564,14 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
     if not supabase:
         return
 
-    email_resolvido_por_token = ""
+    login_resolvido_por_token = ""
     if token_url:
         st.session_state["esqueci_etapa"] = "redefinir"
-        if not email_url:
-            email_resolvido_por_token = _buscar_email_pendente_por_token(supabase, token_url)
-            if email_resolvido_por_token:
-                email_url = email_resolvido_por_token
-                st.session_state["esqueci_email_alvo"] = email_url
+        if not login_url:
+            login_resolvido_por_token = _buscar_login_pendente_por_token(supabase, token_url)
+            if login_resolvido_por_token:
+                login_url = login_resolvido_por_token
+                st.session_state["esqueci_login_alvo"] = login_url
     elif "esqueci_etapa" not in st.session_state:
         st.session_state["esqueci_etapa"] = "solicitar"
 
@@ -500,14 +581,14 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
     if st.session_state["esqueci_etapa"] == "solicitar":
         with col_centro:
             st.markdown(
-                "<p style='text-align: center;'>Informe seu <b>e-mail, OAB ou CPF</b> cadastrado para receber o token de liberação e cadastrar uma nova senha.</p>",
+                "<p style='text-align: center;'>Informe seu <b>Login (e-mail, OAB ou CPF)</b> cadastrado para receber o token de liberação e cadastrar uma nova senha.</p>",
                 unsafe_allow_html=True,
             )
 
             with st.form("form_esqueci_solicitar", clear_on_submit=False):
                 st.markdown('<div class="saap-form-esqueci-marker" style="display:none;"></div>', unsafe_allow_html=True)
                 identificador_input = st.text_input(
-                    "E-mail, OAB ou CPF *",
+                    "Login (E-mail, OAB ou CPF) *",
                     placeholder="Ex.: advogado@escritorio.com.br, BA12345 ou 000.000.000-00",
                     autocomplete="username",
                     key="esqueci_identificador",
@@ -532,74 +613,24 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
 
             identificador_bruto = (identificador_input or "").strip()
             if not identificador_bruto:
-                st.warning("⚠️ Informe o e-mail, OAB ou CPF cadastrado.")
-                return
-
-            campo_busca, valor_busca = _identificar_credencial(identificador_bruto)
-            if not campo_busca:
-                st.error("❌ Informe um e-mail, OAB (ex.: BA12345) ou CPF válido.")
+                st.warning("⚠️ Informe o Login (e-mail, OAB ou CPF) cadastrado.")
                 return
 
             try:
-                resposta = (
-                    supabase.table(TABELA_ADVOGADOS)
-                    .select("num_reg, nome, oab, email, status")
-                    .eq(campo_busca, valor_busca)
-                    .order("num_reg", desc=True)
-                    .limit(20)
-                    .execute()
+                ok, info_ou_erro, novo_token = _gerar_e_salvar_token_recuperacao(
+                    supabase, identificador_bruto
                 )
-                registros = resposta.data if resposta.data else []
-
-                if not registros:
-                    msgs = {
-                        "email": "E-mail não encontrado",
-                        "oab": "OAB não encontrada",
-                        "cpf": "CPF não encontrado",
-                    }
-                    st.error(f"❌ {msgs[campo_busca]} na base de advogados cadastrados.")
+                if not ok:
+                    if info_ou_erro.startswith("⚠️"):
+                        st.warning(info_ou_erro)
+                    else:
+                        st.error(info_ou_erro)
                     return
 
-                usuario_alvo = _priorizar_registro(registros)
-                status_atual = str(usuario_alvo.get("status") or "").strip().upper()
-                if status_atual not in (STATUS_ATIVO, STATUS_PENDENTE):
-                    st.warning(
-                        "⚠️ Seu cadastro está inativo/bloqueado. Contate o administrador."
-                    )
-                    return
-
-                email_destino = str(usuario_alvo.get("email") or "").strip().lower()
-                if not _validar_email(email_destino):
-                    st.error("❌ Nenhum e-mail válido encontrado para este cadastro.")
-                    return
-
-                nome_adv = _normalizar_espacos(usuario_alvo.get("nome"))
-                oab_adv = _normalizar_espacos(usuario_alvo.get("oab"))
-                num_reg_alvo = usuario_alvo.get("num_reg")
-                novo_token = _gerar_token()
-
-                enviado_ok, erro_email = _enviar_email_recuperacao(
-                    destinatario=email_destino,
-                    nome=nome_adv,
-                    oab=oab_adv,
-                    token=novo_token,
-                )
-                if not enviado_ok:
-                    st.error(
-                        f"❌ Não foi possível enviar o e-mail com o token: {erro_email}"
-                    )
-                    return
-
-                supabase.table(TABELA_ADVOGADOS).update(
-                    {"token": novo_token, "status": STATUS_PENDENTE}
-                ).eq("num_reg", num_reg_alvo).execute()
-
-                st.session_state.pop("usuario_logado", None)
-                st.session_state.pop("ultimo_agendamento", None)
-                st.session_state.pop("agenda_data_exibida", None)
-                st.session_state["esqueci_email_alvo"] = email_destino
+                st.session_state["esqueci_login_alvo"] = identificador_bruto
+                st.session_state["esqueci_token_gerado"] = novo_token
                 st.session_state["esqueci_etapa"] = "redefinir"
-                st.toast("Token enviado para o seu e-mail!", icon="📧")
+                st.toast(f"Token enviado para {info_ou_erro}!", icon="📧")
                 st.rerun()
 
             except Exception as exc:
@@ -609,37 +640,49 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                 )
         return
 
-    # --- ETAPA 2: VALIDAR TOKEN E CADASTRAR/CONFIRMAR NOVA SENHA ---
-    email_padrao = email_url or str(st.session_state.get("esqueci_email_alvo") or "").strip().lower()
+    # --- ETAPA 2: ENVIAR/SALVAR TOKEN, VALIDAR E CADASTRAR NOVA SENHA ---
+    login_padrao = (
+        login_url
+        or str(st.session_state.get("esqueci_login_alvo") or "").strip()
+    )
+    token_padrao = (
+        token_url
+        or str(st.session_state.get("esqueci_token_gerado") or "").strip()
+    )
     bloquear_token = bool(token_url)
-    bloquear_email = bool(token_url and email_padrao)
+    bloquear_login = bool(token_url and login_padrao)
 
     with col_centro:
         st.markdown(
-            "<p style='text-align: center;'>Informe o <b>e-mail</b>, o <b>token recebido</b> e cadastre sua <b>nova senha</b> para liberar o acesso novamente.</p>",
+            "<p style='text-align: center;'>Informe o <b>Login (e-mail, OAB ou CPF)</b>, envie/confirme o <b>token</b> e cadastre sua <b>nova senha</b>.</p>",
             unsafe_allow_html=True,
         )
-        if st.session_state.get("esqueci_email_alvo") and not token_url:
+        if st.session_state.get("esqueci_token_gerado") and not token_url:
             st.info(
-                f"📧 Token enviado para **{email_padrao}**. "
+                "📧 Token gerado, **salvo no banco** e enviado por e-mail. "
                 "Verifique sua caixa de entrada (e Spam/Lixo eletrônico)."
             )
 
         with st.form("form_esqueci_redefinir", clear_on_submit=False):
             st.markdown('<div class="saap-form-esqueci-marker" style="display:none;"></div>', unsafe_allow_html=True)
-            email_digitado = st.text_input(
-                "E-mail Cadastrado *",
-                value=email_padrao,
-                autocomplete="email",
-                disabled=bloquear_email,
-                key=f"esqueci_email_{'locked' if bloquear_email else 'free'}",
+            login_digitado = st.text_input(
+                "Login (E-mail, OAB ou CPF) *",
+                value=login_padrao,
+                placeholder="Ex.: advogado@escritorio.com.br, BA12345 ou 000.000.000-00",
+                autocomplete="username",
+                disabled=bloquear_login,
+                key=f"esqueci_login_{'locked' if bloquear_login else 'free'}",
             )
             token_digitado = st.text_input(
                 "Token recebido por e-mail *",
-                value=token_url,
+                value=token_padrao,
                 autocomplete="off",
                 disabled=bloquear_token,
                 key=f"esqueci_token_{'locked' if bloquear_token else 'free'}",
+            )
+            btn_enviar_token_etapa2 = st.form_submit_button(
+                "Enviar Token por E-mail para Mudar Senha",
+                width="stretch",
             )
             nova_senha = st.text_input(
                 "Nova Senha * (Modelo: Adv@2026)",
@@ -667,25 +710,52 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
             "(mín. 8 caracteres, letra maiúscula, minúscula, número e caractere especial)."
         )
 
-        if bloquear_email or bloquear_token:
+        if bloquear_login or bloquear_token:
             if st.button(
-                "🔄 Digitar outro e-mail / token",
+                "🔄 Digitar outro login / token",
                 key="btn_voltar_solicitar_token",
                 width="stretch",
             ):
                 _limpar_parametros_redefinicao()
 
+        login_alvo = (login_padrao if bloquear_login else login_digitado).strip()
+        token_alvo = (token_url if bloquear_token else token_digitado).strip()
+
+        if btn_enviar_token_etapa2:
+            if not login_alvo:
+                st.warning("⚠️ Informe o **Login (e-mail, OAB ou CPF)** para enviar o token.")
+                return
+            try:
+                ok, info_ou_erro, novo_token = _gerar_e_salvar_token_recuperacao(
+                    supabase, login_alvo
+                )
+                if not ok:
+                    if info_ou_erro.startswith("⚠️"):
+                        st.warning(info_ou_erro)
+                    else:
+                        st.error(info_ou_erro)
+                    return
+
+                st.session_state["esqueci_login_alvo"] = login_alvo
+                st.session_state["esqueci_token_gerado"] = novo_token
+                st.success(
+                    f"✅ Token gerado, salvo no banco e enviado para **{info_ou_erro}**."
+                )
+                st.rerun()
+            except Exception as exc:
+                print(f"[ERRO ENVIAR TOKEN ETAPA 2] {exc}")
+                st.error("❌ Erro ao gerar e enviar o token. Tente novamente.")
+            return
+
         if not btn_salvar:
             return
 
-        email_alvo = (email_padrao if bloquear_email else email_digitado).strip().lower()
-        token_alvo = (token_url if bloquear_token else token_digitado).strip()
-
         erros = []
-        if not email_alvo:
-            erros.append("O campo **E-mail Cadastrado** é obrigatório.")
-        elif not _validar_email(email_alvo):
-            erros.append("Informe um **e-mail** válido.")
+        campo_busca, _ = _identificar_credencial(login_alvo)
+        if not login_alvo:
+            erros.append("O campo **Login (E-mail, OAB ou CPF)** é obrigatório.")
+        elif not campo_busca:
+            erros.append("Informe um **Login** válido (e-mail, OAB ou CPF).")
         if not token_alvo:
             erros.append("O campo **Token recebido por e-mail** é obrigatório.")
         if not nova_senha:
@@ -708,28 +778,19 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
             return
 
         try:
-            resposta = (
-                supabase.table(TABELA_ADVOGADOS)
-                .select("num_reg, email, token, status")
-                .eq("email", email_alvo)
-                .order("num_reg", desc=True)
-                .limit(20)
-                .execute()
-            )
-            registros = resposta.data if resposta.data else []
-
+            _, registros = _buscar_registros_por_login(supabase, login_alvo)
             if not registros:
-                st.error("❌ E-mail não encontrado na base de advogados cadastrados.")
+                st.error("❌ Login não encontrado na base de advogados cadastrados.")
                 return
 
             token_norm = token_alvo.lower()
-            pendentes = [
+            candidatos = [
                 reg
                 for reg in registros
-                if str(reg.get("status") or "").strip().upper() == STATUS_PENDENTE
+                if str(reg.get("status") or "").strip().upper() in (STATUS_PENDENTE, STATUS_ATIVO)
             ]
             registro_valido = None
-            for reg in pendentes:
+            for reg in candidatos:
                 tok_banco = str(reg.get("token") or "").strip().lower()
                 if tok_banco and secrets.compare_digest(tok_banco, token_norm):
                     registro_valido = reg
@@ -737,8 +798,8 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
 
             if not registro_valido:
                 st.error(
-                    "❌ Token inválido ou já utilizado. "
-                    "Solicite um novo token para redefinir sua senha."
+                    "❌ Token inválido, não salvo ou já utilizado. "
+                    "Clique em **Enviar Token por E-mail para Mudar Senha** para gerar um novo."
                 )
                 return
 
@@ -753,7 +814,6 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                     }
                 )
                 .eq("num_reg", num_reg_alvo)
-                .eq("status", STATUS_PENDENTE)
                 .execute()
             )
             if not res_update.data:
@@ -763,7 +823,8 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                 )
                 return
 
-            st.session_state.pop("esqueci_email_alvo", None)
+            st.session_state.pop("esqueci_login_alvo", None)
+            st.session_state.pop("esqueci_token_gerado", None)
             st.session_state.pop("esqueci_etapa", None)
             st.session_state["esqueci_senha_concluida"] = True
             st.session_state["ultimo_token_redefinido"] = token_alvo
