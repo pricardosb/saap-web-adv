@@ -227,7 +227,7 @@ def _enviar_email_resumo_agendamentos(
         "<html lang='pt-BR'><body style='font-family:Arial,sans-serif; color:#1f2937; margin:0; padding:16px;'>"
         "<div style='max-width:640px; margin:0 auto;'>"
         "<div style='background-color:#002B7F; color:#ffffff; padding:14px 18px; border-radius:8px 8px 0 0;'>"
-        "<h2 style='margin:0; font-size:18px;'>📅 Resumo de Agendamento(s) — Advocacia</h2>"
+        "<h2 style='margin:0; font-size:18px;'>📅 Resumo de Agendamento(s) — Internos</h2>"
         "</div>"
         "<div style='border:1px solid #d7e0ef; border-top:none; border-radius:0 0 8px 8px; padding:18px;'>"
         f"<p style='margin-top:0;'>Prezado(a) <strong>Dr(a). {html.escape(nome_adv_limpo)}</strong>{sufixo_oab_html},</p>"
