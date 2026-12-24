@@ -123,6 +123,10 @@ def _limpar_estado_exclusao_agenda() -> None:
     st.session_state.pop("select_excluir_agendamento", None)
 
 
+def _limpar_avisos_pos_exclusao() -> None:
+    st.session_state.pop("agenda_aviso_pos_exclusao", None)
+
+
 def _calcular_data_agendamento(agora: datetime | None = None) -> date:
     if agora is None:
         agora = datetime.now(FUSO_BAHIA)
@@ -210,6 +214,24 @@ def _formatar_opcao_exclusao(item: dict) -> str:
     return f"Nº {num_reg} — {interno} ({data_br}){detalhe_cpf}"
 
 
+def _ler_credenciais_smtp() -> tuple[str, str, str | None]:
+    try:
+        usuario_smtp = str(st.secrets.get("GMAIL_USER", "")).strip()
+        senha_smtp_raw = str(st.secrets.get("GMAIL_APP_PASSWORD", "")).strip()
+        senha_smtp = re.sub(r"\s+", "", senha_smtp_raw)
+    except Exception as exc:
+        print(f"[ERRO LEITURA SECRETS SMTP] {exc}")
+        return "", "", "Não foi possível ler as credenciais SMTP em st.secrets."
+
+    if not usuario_smtp or not senha_smtp:
+        return (
+            "",
+            "",
+            "Credenciais SMTP não configuradas ou vazias no st.secrets (GMAIL_USER / GMAIL_APP_PASSWORD).",
+        )
+    return usuario_smtp, senha_smtp, None
+
+
 def _enviar_email_resumo_agendamentos(
     email_destino: str,
     nome_adv: str,
@@ -219,19 +241,9 @@ def _enviar_email_resumo_agendamentos(
     if not validar_email(email_destino):
         return False, "Endereço de e-mail de destino inválido."
 
-    try:
-        usuario_smtp = str(st.secrets.get("GMAIL_USER", "")).strip()
-        senha_smtp_raw = str(st.secrets.get("GMAIL_APP_PASSWORD", "")).strip()
-        senha_smtp = re.sub(r"\s+", "", senha_smtp_raw)
-    except Exception as exc:
-        print(f"[ERRO LEITURA SECRETS SMTP] {exc}")
-        return False, "Não foi possível ler as credenciais SMTP em st.secrets."
-
-    if not usuario_smtp or not senha_smtp:
-        return (
-            False,
-            "Credenciais SMTP não configuradas ou vazias no st.secrets (GMAIL_USER / GMAIL_APP_PASSWORD).",
-        )
+    usuario_smtp, senha_smtp, erro_cred = _ler_credenciais_smtp()
+    if erro_cred:
+        return False, erro_cred
 
     qtd = len(agendamentos)
     nome_adv_limpo = normalizar_espacos(nome_adv)
@@ -364,6 +376,140 @@ def _enviar_email_resumo_agendamentos(
         return False, "Falha de autenticação no servidor de e-mail (verifique GMAIL_USER e GMAIL_APP_PASSWORD)."
     except Exception as exc:
         print(f"[ERRO SMTP ENVIO RESUMO] {exc}")
+        return False, "Falha ao conectar ou enviar pelo servidor de e-mail."
+
+
+def _enviar_email_cancelamento_agendamento(
+    email_destino: str,
+    nome_adv: str,
+    oab: str,
+    agendamento: dict,
+    data_cancelamento_br: str,
+    fim_janela_br: str,
+) -> tuple[bool, str | None]:
+    if not validar_email(email_destino):
+        return False, "Endereço de e-mail de destino inválido."
+
+    usuario_smtp, senha_smtp, erro_cred = _ler_credenciais_smtp()
+    if erro_cred:
+        return False, erro_cred
+
+    nome_adv_limpo = normalizar_espacos(nome_adv)
+    oab_limpa = normalizar_espacos(oab)
+    sufixo_oab_txt = f" (OAB: {oab_limpa})" if oab_limpa else ""
+    sufixo_oab_html = f" (OAB: {html.escape(oab_limpa)})" if oab_limpa else ""
+
+    num_reg = str(agendamento.get("num_reg")) if agendamento.get("num_reg") is not None else "-"
+    data_agenda_br = _formatar_data_br(agendamento.get("data_agenda"))
+    interno = str(agendamento.get("nome_interno") or "-")
+    mae_bruta = str(agendamento.get("mae") or "").strip()
+    mae = mae_bruta if mae_bruta and mae_bruta != "-" else ""
+    data_nasc_raw = str(agendamento.get("data_nasc") or "").strip()
+    data_nasc_br = _formatar_data_br(data_nasc_raw) if data_nasc_raw else ""
+    if data_nasc_br == "-":
+        data_nasc_br = ""
+    cpf_bruto = str(agendamento.get("cpf") or "").strip()
+    cpf = cpf_bruto if cpf_bruto and cpf_bruto != "-" else ""
+    data_reg_br = _formatar_datahora_br(agendamento.get("data_reg"))
+
+    assunto = f"Cancelamento de Agendamento de Entrevista (Nº {num_reg} — {data_agenda_br})"
+
+    campos_opcionais = []
+    if mae:
+        campos_opcionais.append(("Mãe", mae))
+    if data_nasc_br:
+        campos_opcionais.append(("Nascimento", data_nasc_br))
+    if cpf:
+        campos_opcionais.append(("CPF", cpf))
+
+    linhas_texto = [
+        f"Prezado(a) Dr(a). {nome_adv_limpo}{sufixo_oab_txt},",
+        "",
+        f"Confirmamos o cancelamento do agendamento Nº {num_reg}, realizado dentro do prazo previsto:",
+        "",
+        f"  - Data do Agendamento: {data_agenda_br}",
+        f"  - Interno: {interno}",
+    ]
+    for rotulo, valor in campos_opcionais:
+        linhas_texto.append(f"  - {rotulo}: {valor}")
+    linhas_texto.extend(
+        [
+            f"  - Registrado originalmente em: {data_reg_br}",
+            f"  - Cancelado em: {data_cancelamento_br} (horário da Bahia)",
+            "",
+            f"Caso o cancelamento tenha ocorrido por engano, um novo agendamento para {data_agenda_br} "
+            f"pode ser feito até {fim_janela_br} (horário da Bahia).",
+        ]
+    )
+
+    linhas_html_card = [
+        f"<strong>Data do Agendamento:</strong> {html.escape(data_agenda_br)}",
+        f"<strong>Interno:</strong> {html.escape(interno)}",
+    ]
+    for rotulo, valor in campos_opcionais:
+        linhas_html_card.append(
+            f"<strong>{html.escape(rotulo)}:</strong> {html.escape(valor)}"
+        )
+    linhas_html_card.append(
+        f"<strong>Registrado originalmente em:</strong> {html.escape(data_reg_br)}"
+    )
+    linhas_html_card.append(
+        f"<strong>Cancelado em:</strong> {html.escape(data_cancelamento_br)} (horário da Bahia)"
+    )
+    detalhes_html = "<br>".join(linhas_html_card)
+
+    corpo_html = (
+        "<!DOCTYPE html>"
+        "<html lang='pt-BR'>"
+        "<head><meta charset='UTF-8'></head>"
+        "<body style='font-family:Arial,sans-serif; color:#1f2937; margin:0; padding:16px;'>"
+        "<div style='max-width:640px; margin:0 auto;'>"
+        "<div style='background-color:#991B1B; color:#ffffff; padding:14px 18px; border-radius:8px 8px 0 0;'>"
+        "<h2 style='margin:0; font-size:18px;'>🗑️ Cancelamento de Agendamento — Internos</h2>"
+        "</div>"
+        "<div style='border:1px solid #e5d5d5; border-top:none; border-radius:0 0 8px 8px; padding:18px;'>"
+        f"<p style='margin-top:0;'>Prezado(a) <strong>Dr(a). {html.escape(nome_adv_limpo)}</strong>{sufixo_oab_html},</p>"
+        "<p>Confirmamos o <strong>cancelamento</strong> do agendamento abaixo, solicitado dentro do prazo previsto:</p>"
+        "<div style='border:1px solid #f0caca; border-radius:8px; padding:12px 14px; "
+        "margin-bottom:12px; background-color:#fef7f7;'>"
+        f"<div style='font-weight:bold; color:#991B1B; margin-bottom:6px;'>"
+        f"Agendamento Cancelado — Nº {html.escape(num_reg)}"
+        "</div>"
+        "<div style='font-size:14px; line-height:1.6; color:#1f2937;'>"
+        f"{detalhes_html}"
+        "</div>"
+        "</div>"
+        "<div style='background-color:#eef3fb; border-left:4px solid #002B7F; padding:12px 16px; "
+        "border-radius:4px; margin-top:16px; font-size:14px; line-height:1.5;'>"
+        f"Caso o cancelamento tenha ocorrido por engano, um novo agendamento para "
+        f"<strong>{html.escape(data_agenda_br)}</strong> pode ser registrado até "
+        f"<strong>{html.escape(fim_janela_br)}</strong> (horário da Bahia)."
+        "</div>"
+        "</div>"
+        "</div>"
+        "</body></html>"
+    )
+
+    msg = EmailMessage()
+    msg["From"] = formataddr(("SAAP - Agendamento Advocacia", usuario_smtp))
+    msg["To"] = email_destino
+    msg["Subject"] = assunto
+    msg.set_content("\n".join(linhas_texto))
+    msg.add_alternative(corpo_html, subtype="html")
+
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(usuario_smtp, senha_smtp)
+            server.send_message(msg)
+        return True, None
+    except smtplib.SMTPAuthenticationError as exc:
+        print(f"[ERRO SMTP AUTH CANCELAMENTO] {exc}")
+        return False, "Falha de autenticação no servidor de e-mail (verifique GMAIL_USER e GMAIL_APP_PASSWORD)."
+    except Exception as exc:
+        print(f"[ERRO SMTP ENVIO CANCELAMENTO] {exc}")
         return False, "Falha ao conectar ou enviar pelo servidor de e-mail."
 
 
@@ -573,6 +719,7 @@ def _encerrar_sessao(supabase_client: Client | None, usuario: dict) -> None:
     st.session_state.pop("ultimo_agendamento", None)
     st.session_state.pop("agenda_data_exibida", None)
     _limpar_estado_exclusao_agenda()
+    _limpar_avisos_pos_exclusao()
     st.session_state["pagina"] = "menu"
     st.query_params.clear()
     st.toast(mensagem_toast, icon=icone_toast)
@@ -590,6 +737,7 @@ def encerrar_sessao_adv(
         st.session_state.pop("ultimo_agendamento", None)
         st.session_state.pop("agenda_data_exibida", None)
         _limpar_estado_exclusao_agenda()
+        _limpar_avisos_pos_exclusao()
         st.session_state["pagina"] = "menu"
         st.query_params.clear()
         st.toast("Sessão encerrada com segurança.", icon="🔒")
@@ -741,6 +889,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         st.session_state.pop("ultimo_agendamento", None)
         st.session_state.pop("agenda_data_exibida", None)
         _limpar_estado_exclusao_agenda()
+        _limpar_avisos_pos_exclusao()
         modulo_login, erro_login = _carregar_modulo_login()
         fn_login = getattr(modulo_login, "render_tela_login", None) if modulo_login else None
         if callable(fn_login):
@@ -801,16 +950,19 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                 st.session_state.pop("ultimo_agendamento", None)
                 st.session_state.pop("agenda_data_exibida", None)
                 _limpar_estado_exclusao_agenda()
+                _limpar_avisos_pos_exclusao()
                 st.rerun()
         with col_encerrar:
             if st.button("🔒 Encerrar Sessão", key="btn_encerrar_sessao_pos_agenda", width="stretch"):
                 _encerrar_sessao(supabase_client, usuario)
         return
 
-    hoje_ba = _hoje_bahia()
-    data_agenda_calculada = _calcular_data_agendamento()
+    agora_render = datetime.now(FUSO_BAHIA)
+    hoje_ba = agora_render.date()
+    data_agenda_calculada, fim_janela_agenda = _calcular_fim_janela_agendamento(agora_render)
     data_agenda_iso = data_agenda_calculada.isoformat()
     data_agenda_br = data_agenda_calculada.strftime("%d/%m/%Y")
+    fim_janela_br = fim_janela_agenda.strftime("%d/%m/%Y às %H:%M")
     data_exibida_anterior = st.session_state.get("agenda_data_exibida")
 
     _render_contador_agendamento(data_agenda_iso)
@@ -999,6 +1151,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                     st.session_state["ultimo_agendamento"] = dados_confirmacao
                     st.session_state.pop("agenda_data_exibida", None)
                     _limpar_estado_exclusao_agenda()
+                    _limpar_avisos_pos_exclusao()
                     st.rerun()
                 except Exception as exc:
                     msg_erro = str(exc)
@@ -1035,6 +1188,14 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
     else:
         st.session_state["agenda_data_exibida"] = data_agenda_iso
 
+    aviso_pos_exclusao = st.session_state.pop("agenda_aviso_pos_exclusao", None)
+    if aviso_pos_exclusao:
+        tipo_aviso, texto_aviso = aviso_pos_exclusao
+        if tipo_aviso == "warning":
+            st.warning(texto_aviso)
+        elif tipo_aviso == "success":
+            st.success(texto_aviso)
+
     linhas: list[dict] = []
     erro_lista = False
     if supabase and valor_filtro:
@@ -1042,7 +1203,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             res_lista = (
                 supabase.table(TABELA_AGENDA)
                 .select(
-                    f"num_reg, data_agenda, nome_interno, mae, data_nasc, cpf, data_reg, {COLUNA_ENVIO_EMAIL}"
+                    f"num_reg, data_agenda, nome_adv, email, nome_interno, mae, data_nasc, cpf, data_reg, {COLUNA_ENVIO_EMAIL}"
                 )
                 .eq(campo_filtro, valor_filtro)
                 .eq("data_agenda", data_agenda_iso)
@@ -1094,7 +1255,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             help=(
                 f"Não há agendamentos registrados para {data_agenda_br}."
                 if (supabase and valor_filtro and not erro_lista and not opcoes_ids)
-                else f"Excluir um agendamento do dia {data_agenda_br}."
+                else f"Cancelar um agendamento de {data_agenda_br} (disponível até {fim_janela_br})."
             ),
         ):
             if st.session_state.get("agenda_excluir_aberto"):
@@ -1109,8 +1270,9 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         if data_ref_excluir and data_ref_excluir != data_agenda_iso:
             _limpar_estado_exclusao_agenda()
             st.warning(
-                f"⏰ O horário limite das 16:30 foi atingido. A lista foi atualizada para **{data_agenda_br}**; "
-                "reabra a exclusão se desejar remover um registro dessa nova data."
+                f"⏰ O horário limite das 16:30 foi atingido. Não é mais possível cancelar agendamentos "
+                f"da data **{_formatar_data_br(data_ref_excluir)}**. A lista foi atualizada para "
+                f"**{data_agenda_br}**; reabra a exclusão se desejar cancelar um registro dessa nova data."
             )
             return
 
@@ -1123,6 +1285,11 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
 
         with st.container(border=True):
             st.markdown(f"**🗑️ Excluir agendamento de {data_agenda_br}**")
+            st.info(
+                f"⏳ O cancelamento só é permitido dentro do horário do agendamento previsto "
+                f"(até **{fim_janela_br}** — horário da Bahia). Um e-mail de confirmação de "
+                "cancelamento será enviado após a exclusão."
+            )
             num_reg_selecionado = st.selectbox(
                 "Selecione o agendamento que deseja excluir:",
                 options=opcoes_ids,
@@ -1139,7 +1306,8 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             )
             if registro_sel.get(COLUNA_ENVIO_EMAIL) is True:
                 st.warning(
-                    "⚠️ Atenção: o e-mail de resumo deste agendamento já foi enviado anteriormente."
+                    "⚠️ O e-mail de resumo deste agendamento já foi enviado anteriormente; "
+                    "ao confirmar, um novo e-mail informando o cancelamento será enviado."
                 )
 
             col_conf_del, col_canc_del = st.columns(2, gap="small")
@@ -1161,24 +1329,83 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             _limpar_estado_exclusao_agenda()
             st.rerun()
         elif confirmar_exclusao:
-            data_agenda_confirmacao = _calcular_data_agendamento()
-            if data_agenda_confirmacao.isoformat() != data_agenda_iso:
+            agora_confirmacao = datetime.now(FUSO_BAHIA)
+            data_alvo_agora, fim_janela_agora = _calcular_fim_janela_agendamento(agora_confirmacao)
+            data_agenda_registro = str(registro_sel.get("data_agenda") or "")[:10]
+            fim_janela_agora_br = fim_janela_agora.strftime("%d/%m/%Y às %H:%M")
+
+            # Garante que o cancelamento só ocorra dentro da janela do agendamento previsto
+            if (
+                data_agenda_registro != data_agenda_iso
+                or data_alvo_agora.isoformat() != data_agenda_registro
+                or agora_confirmacao >= fim_janela_agora
+            ):
+                _registrar_evento_log(
+                    supabase,
+                    acao="EXCLUSAO_AGENDAMENTO_BLOQUEADA",
+                    usuario_dict=usuario,
+                    num_reg_alvo=num_reg_selecionado,
+                    info_ant=registro_sel,
+                    info_atual={
+                        "data_agenda_registro": data_agenda_registro,
+                        "data_alvo_atual": data_alvo_agora.isoformat(),
+                    },
+                    resultado="BLOQUEADO",
+                    detalhe=(
+                        f"Tentativa de cancelamento fora do horário previsto para "
+                        f"{_formatar_data_br(data_agenda_registro)}"
+                    ),
+                )
                 _limpar_estado_exclusao_agenda()
                 st.warning(
-                    "⏰ O horário limite das 16:30 foi atingido. Não é mais possível excluir "
-                    f"agendamentos da data **{data_agenda_br}**."
+                    "⏰ O horário limite das 16:30 foi atingido. Não é mais possível cancelar "
+                    f"agendamentos da data **{_formatar_data_br(data_agenda_registro)}**."
                 )
                 return
 
-            try:
-                res_del = (
-                    supabase.table(TABELA_AGENDA)
-                    .delete()
-                    .eq("num_reg", num_reg_selecionado)
-                    .eq(campo_filtro, valor_filtro)
-                    .eq("data_agenda", data_agenda_confirmacao.isoformat())
-                    .execute()
+            email_destino = email_adv_sessao or str(registro_sel.get("email") or "").strip().lower()
+            if not email_destino or not validar_email(email_destino):
+                _registrar_evento_log(
+                    supabase,
+                    acao="CANCELAMENTO_EMAIL_INVALIDO",
+                    usuario_dict=usuario,
+                    num_reg_alvo=num_reg_selecionado,
+                    info_ant=registro_sel,
+                    resultado="FALHA",
+                    detalhe="Cancelamento não efetuado: nenhum e-mail válido encontrado para notificação",
                 )
+                st.error(
+                    "❌ Nenhum e-mail válido foi encontrado para enviar o aviso de cancelamento. "
+                    "O agendamento não foi excluído."
+                )
+                return
+
+            with st.spinner("Cancelando agendamento e enviando e-mail de confirmação..."):
+                try:
+                    res_del = (
+                        supabase.table(TABELA_AGENDA)
+                        .delete()
+                        .eq("num_reg", num_reg_selecionado)
+                        .eq(campo_filtro, valor_filtro)
+                        .eq("data_agenda", data_agenda_registro)
+                        .execute()
+                    )
+                except Exception as exc:
+                    print(f"[ERRO SUPABASE AGENDA DELETE] {exc}")
+                    _registrar_evento_log(
+                        supabase,
+                        acao="EXCLUSAO_AGENDAMENTO_ADV",
+                        usuario_dict=usuario,
+                        num_reg_alvo=num_reg_selecionado,
+                        info_ant=registro_sel,
+                        resultado="FALHA",
+                        detalhe=f"Erro ao excluir agendamento ({type(exc).__name__})",
+                    )
+                    st.error(
+                        "❌ Erro ao excluir o agendamento no Supabase. Tente novamente ou contate o administrador."
+                    )
+                    return
+
                 if not res_del.data:
                     _registrar_evento_log(
                         supabase,
@@ -1189,7 +1416,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                         resultado="FALHA",
                         detalhe=(
                             f"Nenhum registro excluído para Nº {num_reg_selecionado} "
-                            f"(data {data_agenda_confirmacao.isoformat()}; verificar existência/RLS DELETE)"
+                            f"(data {data_agenda_registro}; verificar existência/RLS DELETE)"
                         ),
                     )
                     st.error(
@@ -1199,35 +1426,89 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                     )
                     return
 
-                _registrar_evento_log(
-                    supabase,
-                    acao="EXCLUSAO_AGENDAMENTO_ADV",
-                    usuario_dict=usuario,
-                    num_reg_alvo=num_reg_selecionado,
-                    info_ant=registro_sel,
-                    resultado="SUCESSO",
-                    detalhe=(
-                        f"Agendamento Nº {num_reg_selecionado} ({registro_sel.get('nome_interno') or '-'}) "
-                        f"excluído para {data_agenda_br}"
-                    ),
+                data_cancelamento_iso = agora_confirmacao.astimezone(timezone.utc).isoformat()
+                data_cancelamento_br = agora_confirmacao.strftime("%d/%m/%Y às %H:%M")
+
+                enviado_ok, erro_email = _enviar_email_cancelamento_agendamento(
+                    email_destino=email_destino,
+                    nome_adv=nome_adv_sessao,
+                    oab=oab_sessao,
+                    agendamento=registro_sel,
+                    data_cancelamento_br=data_cancelamento_br,
+                    fim_janela_br=fim_janela_agora_br,
                 )
-                _limpar_estado_exclusao_agenda()
-                st.toast(
-                    f"Agendamento Nº {num_reg_selecionado} excluído com sucesso.",
-                    icon="🗑️",
-                )
-                st.rerun()
-            except Exception as exc:
-                print(f"[ERRO SUPABASE AGENDA DELETE] {exc}")
-                _registrar_evento_log(
-                    supabase,
-                    acao="EXCLUSAO_AGENDAMENTO_ADV",
-                    usuario_dict=usuario,
-                    num_reg_alvo=num_reg_selecionado,
-                    info_ant=registro_sel,
-                    resultado="FALHA",
-                    detalhe=f"Erro ao excluir agendamento ({type(exc).__name__})",
-                )
-                st.error(
-                    "❌ Erro ao excluir o agendamento no Supabase. Tente novamente ou contate o administrador."
-                )
+
+                nome_interno_reg = registro_sel.get("nome_interno") or "-"
+                data_reg_agenda_br = _formatar_data_br(data_agenda_registro)
+
+                if enviado_ok:
+                    _registrar_evento_log(
+                        supabase,
+                        acao="EXCLUSAO_AGENDAMENTO_ADV",
+                        usuario_dict=usuario,
+                        num_reg_alvo=num_reg_selecionado,
+                        info_ant=registro_sel,
+                        info_atual={
+                            "cancelado": True,
+                            "email_cancelamento_enviado": True,
+                            "data_cancelamento": data_cancelamento_iso,
+                        },
+                        resultado="SUCESSO",
+                        detalhe=(
+                            f"Agendamento Nº {num_reg_selecionado} ({nome_interno_reg}) excluído "
+                            f"para {data_reg_agenda_br} | E-mail de cancelamento enviado com sucesso"
+                        ),
+                    )
+                    _limpar_estado_exclusao_agenda()
+                    st.session_state["agenda_aviso_pos_exclusao"] = (
+                        "success",
+                        f"✅ Agendamento **Nº {num_reg_selecionado}** ({nome_interno_reg}) excluído "
+                        f"e e-mail de cancelamento enviado para **{email_destino}**.",
+                    )
+                    st.toast(
+                        f"Agendamento Nº {num_reg_selecionado} excluído. E-mail enviado!",
+                        icon="📧",
+                    )
+                    st.rerun()
+                else:
+                    _registrar_evento_log(
+                        supabase,
+                        acao="EXCLUSAO_AGENDAMENTO_ADV",
+                        usuario_dict=usuario,
+                        num_reg_alvo=num_reg_selecionado,
+                        info_ant=registro_sel,
+                        info_atual={
+                            "cancelado": True,
+                            "email_cancelamento_enviado": False,
+                            "data_cancelamento": data_cancelamento_iso,
+                        },
+                        resultado="SUCESSO",
+                        detalhe=(
+                            f"Agendamento Nº {num_reg_selecionado} ({nome_interno_reg}) excluído "
+                            f"para {data_reg_agenda_br} | Falha no envio do e-mail de cancelamento"
+                        ),
+                    )
+                    _registrar_evento_log(
+                        supabase,
+                        acao="CANCELAMENTO_EMAIL_FALHA",
+                        usuario_dict=usuario,
+                        num_reg_alvo=num_reg_selecionado,
+                        info_atual={
+                            "data_agenda": data_agenda_registro,
+                            "nome_interno": nome_interno_reg,
+                            "email_cancelamento_enviado": False,
+                        },
+                        resultado="FALHA",
+                        detalhe=(
+                            f"Agendamento Nº {num_reg_selecionado} excluído do banco, "
+                            f"mas falhou o envio do e-mail de cancelamento: {erro_email}"
+                        ),
+                    )
+                    _limpar_estado_exclusao_agenda()
+                    st.session_state["agenda_aviso_pos_exclusao"] = (
+                        "warning",
+                        f"⚠️ O agendamento **Nº {num_reg_selecionado}** ({nome_interno_reg}) foi "
+                        f"excluído do banco de dados, mas não foi possível enviar o e-mail de "
+                        f"cancelamento para **{email_destino}**: {erro_email}",
+                    )
+                    st.rerun()
