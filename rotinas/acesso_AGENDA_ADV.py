@@ -458,8 +458,8 @@ def _ativar_enter_proximo_campo() -> None:
         })();
         </script>
         """,
-        height=0,
-        width=0,
+        height=1,
+        width=1,
     )
 
 
