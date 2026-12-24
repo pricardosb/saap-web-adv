@@ -100,6 +100,40 @@ def _ativar_enter_proximo_campo() -> None:
         <script>
         (function() {
             const doc = window.parent.document;
+
+            function atualizarPlaceholderData() {
+                const camposData = doc.querySelectorAll('[data-testid="stDateInput"]');
+                camposData.forEach(container => {
+                    const label = container.querySelector('label');
+                    const input = container.querySelector('input');
+                    if (!input) return;
+
+                    const textoLabel = (label ? label.textContent : '').toLowerCase();
+                    const ariaLabel = (input.getAttribute('aria-label') || '').toLowerCase();
+                    if (!textoLabel.includes('data de nascimento') && !ariaLabel.includes('data de nascimento')) return;
+
+                    const placeholderAtual = input.getAttribute('placeholder') || '';
+                    if (placeholderAtual.toUpperCase() === 'DD/MM/YYYY') {
+                        input.setAttribute('placeholder', 'DD/MM/AAAA');
+                    }
+                });
+            }
+
+            atualizarPlaceholderData();
+
+            if (!doc._datePlaceholderObserverBound) {
+                doc._datePlaceholderObserverBound = true;
+                const observer = new MutationObserver(() => {
+                    atualizarPlaceholderData();
+                });
+                observer.observe(doc.body, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['placeholder'],
+                });
+            }
+
             if (doc._enterNextFieldBound) return;
             doc._enterNextFieldBound = true;
 
