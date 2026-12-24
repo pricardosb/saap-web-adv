@@ -1,10 +1,12 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
 import html
 import importlib
+import math
 import re
 import smtplib
 from datetime import date, datetime, time, timedelta, timezone
 from email.message import EmailMessage
+from email.utils import formataddr
 import streamlit as st
 from supabase import create_client, Client
 
@@ -16,7 +18,8 @@ FUSO_BAHIA = timezone(timedelta(hours=-3))
 HORA_LIMITE_AGENDAMENTO = time(16, 30)
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
-_REGEX_CPF_FORMATO = re.compile(r"^(?:[0-9]{11}|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2})$")
+_REGEX_CPF_FORMATO = re.compile(r"(?:[0-9]{11}|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2})")
+_REGEX_EMAIL = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
 
 ORIENTACOES_MD = (
     "O acesso aos internos ocorrerá **a partir das 9h**, por **ordem de agendamento**.",
@@ -28,6 +31,20 @@ ORIENTACOES_MD = (
 
 def _hoje_bahia() -> date:
     return datetime.now(FUSO_BAHIA).date()
+
+
+def _normalizar_espacos(valor: str | None) -> str:
+    return " ".join(str(valor or "").split())
+
+
+def _validar_email(email: str) -> bool:
+    return _REGEX_EMAIL.fullmatch(email or "") is not None
+
+
+def _obter_filtro_advogado(email_adv: str, nome_adv: str) -> tuple[str, str]:
+    if email_adv:
+        return "email", email_adv
+    return "nome_adv", nome_adv
 
 
 def _calcular_data_agendamento(agora: datetime | None = None) -> date:
@@ -48,6 +65,34 @@ def _calcular_data_agendamento(agora: datetime | None = None) -> date:
         data_alvo += timedelta(days=1)
 
     return data_alvo
+
+
+def _calcular_fim_janela_agendamento(agora: datetime | None = None) -> tuple[date, datetime]:
+    if agora is None:
+        agora = datetime.now(FUSO_BAHIA)
+    elif agora.tzinfo is not None:
+        agora = agora.astimezone(FUSO_BAHIA)
+
+    data_alvo = _calcular_data_agendamento(agora)
+    candidato = datetime.combine(agora.date(), HORA_LIMITE_AGENDAMENTO, tzinfo=FUSO_BAHIA)
+    if candidato <= agora:
+        candidato += timedelta(days=1)
+
+    for _ in range(7):
+        if _calcular_data_agendamento(candidato) > data_alvo:
+            return data_alvo, candidato
+        candidato += timedelta(days=1)
+
+    return data_alvo, candidato
+
+
+def _formatar_contagem(total_segundos: int) -> str:
+    dias, resto = divmod(max(0, total_segundos), 86400)
+    horas, resto = divmod(resto, 3600)
+    minutos, segundos = divmod(resto, 60)
+    if dias > 0:
+        return f"{dias}d {horas:02d}:{minutos:02d}:{segundos:02d}"
+    return f"{horas:02d}:{minutos:02d}:{segundos:02d}"
 
 
 def _formatar_data_br(valor: str | None) -> str:
@@ -119,24 +164,26 @@ def _enviar_email_resumo_agendamentos(
     oab: str,
     agendamentos: list[dict],
 ) -> tuple[bool, str | None]:
+    if not _validar_email(email_destino):
+        return False, "Endereço de e-mail de destino inválido."
+
     try:
-        usuario_smtp = str(st.secrets["GMAIL_USER"]).strip()
-        senha_smtp = str(st.secrets["GMAIL_APP_PASSWORD"]).strip()
-    except KeyError:
-        return (
-            False,
-            "Credenciais SMTP não configuradas no st.secrets (GMAIL_USER / GMAIL_APP_PASSWORD).",
-        )
+        usuario_smtp = str(st.secrets.get("GMAIL_USER", "")).strip()
+        senha_smtp_raw = str(st.secrets.get("GMAIL_APP_PASSWORD", "")).strip()
+        senha_smtp = re.sub(r"\s+", "", senha_smtp_raw)
+    except Exception as exc:
+        print(f"[ERRO LEITURA SECRETS SMTP] {exc}")
+        return False, "Não foi possível ler as credenciais SMTP em st.secrets."
 
     if not usuario_smtp or not senha_smtp:
         return (
             False,
-            "Credenciais SMTP vazias no st.secrets (GMAIL_USER / GMAIL_APP_PASSWORD).",
+            "Credenciais SMTP não configuradas ou vazias no st.secrets (GMAIL_USER / GMAIL_APP_PASSWORD).",
         )
 
     qtd = len(agendamentos)
-    nome_adv_limpo = " ".join(nome_adv.split())
-    oab_limpa = " ".join(oab.split())
+    nome_adv_limpo = _normalizar_espacos(nome_adv)
+    oab_limpa = _normalizar_espacos(oab)
     sufixo_oab_txt = f" (OAB: {oab_limpa})" if oab_limpa else ""
     sufixo_oab_html = f" (OAB: {html.escape(oab_limpa)})" if oab_limpa else ""
     termo_registro = "registro" if qtd == 1 else "registros"
@@ -145,7 +192,7 @@ def _enviar_email_resumo_agendamentos(
     linhas_texto = [
         f"Prezado(a) Dr(a). {nome_adv_limpo}{sufixo_oab_txt},",
         "",
-        f"Segue o resumo do(s) {qtd} agendamento(s) pendente(s) de confirmação de envio registrado(s) em sua sessão:",
+        f"Segue o resumo do(s) {qtd} agendamento(s) registrado(s) em sua sessão:",
         "",
     ]
     cards_html = []
@@ -224,7 +271,9 @@ def _enviar_email_resumo_agendamentos(
 
     corpo_html = (
         "<!DOCTYPE html>"
-        "<html lang='pt-BR'><body style='font-family:Arial,sans-serif; color:#1f2937; margin:0; padding:16px;'>"
+        "<html lang='pt-BR'>"
+        "<head><meta charset='UTF-8'></head>"
+        "<body style='font-family:Arial,sans-serif; color:#1f2937; margin:0; padding:16px;'>"
         "<div style='max-width:640px; margin:0 auto;'>"
         "<div style='background-color:#002B7F; color:#ffffff; padding:14px 18px; border-radius:8px 8px 0 0;'>"
         "<h2 style='margin:0; font-size:18px;'>📅 Resumo de Agendamento(s) — Internos</h2>"
@@ -244,7 +293,7 @@ def _enviar_email_resumo_agendamentos(
     )
 
     msg = EmailMessage()
-    msg["From"] = f"SAAP - Agendamento Advocacia <{usuario_smtp}>"
+    msg["From"] = formataddr(("SAAP - Agendamento Advocacia", usuario_smtp))
     msg["To"] = email_destino
     msg["Subject"] = assunto
     msg.set_content("\n".join(linhas_texto))
@@ -292,14 +341,43 @@ def _carregar_modulo_login():
         except ModuleNotFoundError:
             continue
         except Exception as exc:
-            return None, str(exc)
+            print(f"[ERRO IMPORT LOGIN] {candidato}: {exc}")
+            return None, "Erro ao carregar o módulo de login."
     return None, "Arquivo acesso_LOGIN_ADV.py não encontrado em rotinas/ nem na raiz."
 
 
+def _checar_duplicidade_agendamento(
+    supabase: Client,
+    data_agenda_iso: str,
+    nome_interno_limpo: str,
+    campo_filtro: str,
+    valor_filtro: str,
+) -> tuple[bool, bool]:
+    try:
+        res_dup = (
+            supabase.table(TABELA_AGENDA)
+            .select("num_reg")
+            .eq("data_agenda", data_agenda_iso)
+            .eq("nome_interno", nome_interno_limpo)
+            .eq(campo_filtro, valor_filtro)
+            .limit(1)
+            .execute()
+        )
+        return True, bool(res_dup.data)
+    except Exception as exc:
+        print(f"[ERRO SUPABASE AGENDA CHECK DUPLICIDADE] {exc}")
+        return False, False
+
+
 def _encerrar_sessao(supabase_client: Client | None, usuario: dict) -> None:
-    nome_adv_sessao = str(usuario.get("nome") or "").strip()
-    oab_sessao = str(usuario.get("oab") or "").strip()
+    nome_adv_sessao = _normalizar_espacos(usuario.get("nome"))
+    oab_sessao = _normalizar_espacos(usuario.get("oab"))
     email_adv_sessao = str(usuario.get("email") or "").strip().lower()
+    campo_filtro, valor_filtro = _obter_filtro_advogado(email_adv_sessao, nome_adv_sessao)
+
+    if not valor_filtro:
+        st.error("❌ Não foi possível identificar o advogado(a) da sessão. A sessão não foi encerrada.")
+        return
 
     supabase = supabase_client if supabase_client is not None else obter_supabase()
     if not supabase:
@@ -313,7 +391,7 @@ def _encerrar_sessao(supabase_client: Client | None, usuario: dict) -> None:
                 .select(
                     f"num_reg, data_agenda, nome_adv, email, nome_interno, mae, data_nasc, cpf, data_reg, {COLUNA_ENVIO_EMAIL}"
                 )
-                .eq("nome_adv", nome_adv_sessao)
+                .eq(campo_filtro, valor_filtro)
                 .eq(COLUNA_ENVIO_EMAIL, False)
                 .order("data_agenda", desc=False)
                 .order("num_reg", desc=False)
@@ -334,10 +412,10 @@ def _encerrar_sessao(supabase_client: Client | None, usuario: dict) -> None:
                         email_destino = candidato_email
                         break
 
-            if not email_destino:
+            if not email_destino or not _validar_email(email_destino):
                 st.error(
-                    "❌ Existem agendamentos pendentes de envio, mas nenhum e-mail foi encontrado para o advogado(a). "
-                    "A sessão não foi encerrada."
+                    "❌ Existem agendamentos pendentes de envio, mas nenhum e-mail válido foi encontrado "
+                    "para o advogado(a). A sessão não foi encerrada."
                 )
                 return
 
@@ -357,13 +435,30 @@ def _encerrar_sessao(supabase_client: Client | None, usuario: dict) -> None:
             ids_pendentes = [item["num_reg"] for item in pendentes if item.get("num_reg") is not None]
             if ids_pendentes:
                 try:
-                    (
+                    res_update = (
                         supabase.table(TABELA_AGENDA)
                         .update({COLUNA_ENVIO_EMAIL: True})
                         .in_("num_reg", ids_pendentes)
-                        .eq("nome_adv", nome_adv_sessao)
+                        .eq(campo_filtro, valor_filtro)
+                        .eq(COLUNA_ENVIO_EMAIL, False)
                         .execute()
                     )
+                    ids_atualizados = {
+                        row.get("num_reg")
+                        for row in (res_update.data or [])
+                        if row.get("num_reg") is not None
+                    }
+                    if not set(ids_pendentes).issubset(ids_atualizados):
+                        print(
+                            "[AVISO SUPABASE AGENDA UPDATE ENVIO] "
+                            f"Esperados={ids_pendentes} Atualizados={sorted(ids_atualizados)}"
+                        )
+                        st.warning(
+                            "⚠️ O e-mail dos agendamentos foi enviado, mas não foi possível confirmar "
+                            "a marcação de todos os registros como enviados no banco de dados. "
+                            "Contate o administrador antes de tentar novamente."
+                        )
+                        return
                 except Exception as exc:
                     print(f"[ERRO SUPABASE AGENDA UPDATE ENVIO] {exc}")
                     st.warning(
@@ -382,10 +477,57 @@ def _encerrar_sessao(supabase_client: Client | None, usuario: dict) -> None:
 
     st.session_state.pop("usuario_logado", None)
     st.session_state.pop("ultimo_agendamento", None)
+    st.session_state.pop("agenda_data_exibida", None)
     st.session_state["pagina"] = "menu"
     st.query_params.clear()
     st.toast(mensagem_toast, icon=icone_toast)
     st.rerun()
+
+
+def encerrar_sessao_adv(
+    supabase_client: Client | None = None,
+    usuario: dict | None = None,
+) -> None:
+    """Função pública para encerramento seguro de sessão (ex.: a partir do menu em app.py)."""
+    usuario_alvo = usuario if usuario is not None else st.session_state.get("usuario_logado")
+    if not usuario_alvo:
+        st.session_state.pop("usuario_logado", None)
+        st.session_state.pop("ultimo_agendamento", None)
+        st.session_state.pop("agenda_data_exibida", None)
+        st.session_state["pagina"] = "menu"
+        st.query_params.clear()
+        st.toast("Sessão encerrada com segurança.", icon="🔒")
+        st.rerun()
+        return
+    _encerrar_sessao(supabase_client, usuario_alvo)
+
+
+@st.fragment(run_every=1)
+def _render_contador_agendamento(data_referencia_iso: str) -> None:
+    agora = datetime.now(FUSO_BAHIA)
+    data_alvo_atual, fim_janela = _calcular_fim_janela_agendamento(agora)
+    restante_seg = max(0, int(math.ceil((fim_janela - agora).total_seconds())))
+
+    tempo_fmt = _formatar_contagem(restante_seg)
+    data_alvo_br = data_alvo_atual.strftime("%d/%m/%Y")
+    fim_janela_br = fim_janela.strftime("%d/%m/%Y às %H:%M")
+
+    if data_alvo_atual.isoformat() != data_referencia_iso:
+        st.warning(
+            f"⏰ **O horário limite das 16:30 foi atingido!** "
+            f"Novos agendamentos confirmados agora serão registrados para **{data_alvo_br}**.\n\n"
+            f"⏳ Próximo encerramento em **{tempo_fmt}** ({fim_janela_br} — horário da Bahia)."
+        )
+    elif restante_seg <= 3600:
+        st.warning(
+            f"⏳ **Agendamento para {data_alvo_br}:** encerra em **{tempo_fmt}** "
+            f"(limite em {fim_janela_br} — horário da Bahia)."
+        )
+    else:
+        st.info(
+            f"⏳ **Agendamento para {data_alvo_br}:** encerra em **{tempo_fmt}** "
+            f"(limite em {fim_janela_br} — horário da Bahia)."
+        )
 
 
 def _ativar_enter_proximo_campo() -> None:
@@ -393,6 +535,16 @@ def _ativar_enter_proximo_campo() -> None:
         """
         <script>
         (function() {
+            try {
+                if (window.frameElement) {
+                    window.frameElement.style.display = "none";
+                    const cont = window.frameElement.closest('[data-testid="stElementContainer"]');
+                    if (cont && !cont.querySelector("input, button")) {
+                        cont.style.display = "none";
+                    }
+                }
+            } catch (e) {}
+
             const doc = window.parent.document;
 
             function atualizarPlaceholderData() {
@@ -428,23 +580,40 @@ def _ativar_enter_proximo_campo() -> None:
                 });
             }
 
-            if (doc._enterNextFieldBound) return;
-            doc._enterNextFieldBound = true;
+            if (doc._enterAgendaFormBound) return;
+            doc._enterAgendaFormBound = true;
+
+            function ehFormAgenda(form) {
+                if (!form) return false;
+                if (form.querySelector('.saap-form-agenda-marker')) return true;
+                const btn = form.querySelector('[data-testid="stFormSubmitButton"] button');
+                const textoBtn = (btn ? btn.textContent : '').toLowerCase();
+                return textoBtn.includes('confirmar agendamento');
+            }
 
             doc.addEventListener("keydown", function(e) {
-                if (e.key !== "Enter") return;
+                if (e.key !== "Enter" || e.isComposing) return;
                 const el = e.target;
                 if (!el || el.tagName !== "INPUT") return;
-                if (el.type === "checkbox" || el.type === "submit" || el.type === "button") return;
+                if (
+                    el.type === "checkbox" ||
+                    el.type === "radio" ||
+                    el.type === "submit" ||
+                    el.type === "button" ||
+                    el.type === "hidden" ||
+                    el.readOnly
+                ) return;
 
                 const form = el.closest('[data-testid="stForm"]');
-                if (!form) return;
+                if (!ehFormAgenda(form)) return;
 
                 e.preventDefault();
-                e.stopPropagation();
+                e.stopImmediatePropagation();
 
                 const focusables = Array.from(
-                    form.querySelectorAll('input:not([disabled]):not([type="hidden"]), select:not([disabled])')
+                    form.querySelectorAll(
+                        'input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]), select:not([disabled])'
+                    )
                 ).filter(item => item.offsetParent !== null);
 
                 const idx = focusables.indexOf(el);
@@ -474,6 +643,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
 
     if not usuario:
         st.session_state.pop("ultimo_agendamento", None)
+        st.session_state.pop("agenda_data_exibida", None)
         modulo_login, erro_login = _carregar_modulo_login()
         fn_login = getattr(modulo_login, "render_tela_login", None) if modulo_login else None
         if callable(fn_login):
@@ -485,9 +655,10 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             st.error(f"❌ Não foi possível carregar o módulo de login: {erro_login}")
         return
 
-    nome_adv_sessao = str(usuario.get("nome") or "").strip()
-    oab_sessao = str(usuario.get("oab") or "").strip()
+    nome_adv_sessao = _normalizar_espacos(usuario.get("nome"))
+    oab_sessao = _normalizar_espacos(usuario.get("oab"))
     email_adv_sessao = str(usuario.get("email") or "").strip().lower()
+    campo_filtro, valor_filtro = _obter_filtro_advogado(email_adv_sessao, nome_adv_sessao)
 
     st.markdown(
         "<h2 style='text-align: center; color: #002B7F;'>📅 Agendamento de Entrevista — Internos</h2>",
@@ -511,6 +682,12 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
 
     ultimo_agendamento = st.session_state.get("ultimo_agendamento")
     if ultimo_agendamento:
+        if ultimo_agendamento.get("data_anterior"):
+            st.warning(
+                f"⏰ O horário limite das 16:30 foi atingido durante o preenchimento. "
+                f"A data do agendamento foi ajustada de **{ultimo_agendamento['data_anterior']}** "
+                f"para **{ultimo_agendamento['data_agenda']}**."
+            )
         st.success(
             "✅ **Agendamento efetuado com sucesso!**\n\n"
             f"- **Data:** {ultimo_agendamento['data_agenda']}\n"
@@ -525,6 +702,7 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         with col_novo:
             if st.button("📅 Novo Agendamento", key="btn_novo_agendamento", width="stretch"):
                 st.session_state.pop("ultimo_agendamento", None)
+                st.session_state.pop("agenda_data_exibida", None)
                 st.rerun()
         with col_encerrar:
             if st.button("🔒 Encerrar Sessão", key="btn_encerrar_sessao_pos_agenda", width="stretch"):
@@ -533,8 +711,12 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
 
     hoje_ba = _hoje_bahia()
     data_agenda_calculada = _calcular_data_agendamento()
+    data_exibida_anterior = st.session_state.get("agenda_data_exibida")
+
+    _render_contador_agendamento(data_agenda_calculada.isoformat())
 
     with st.form("form_agenda_adv", clear_on_submit=False):
+        st.markdown('<div class="saap-form-agenda-marker" style="display:none;"></div>', unsafe_allow_html=True)
         st.caption(
             "Informe o **Nome do Interno** e pelo menos um dos seguintes dados: "
             "**Nome da Mãe**, **Data de Nascimento** ou **CPF**."
@@ -602,9 +784,10 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
         _encerrar_sessao(supabase, usuario)
     elif enviado:
         data_agenda_final = _calcular_data_agendamento()
-        nome_adv_limpo = " ".join(nome_adv_sessao.strip().split())
-        nome_interno_limpo = " ".join(nome_interno.strip().split()).upper()
-        mae_limpo = " ".join(mae.strip().split()).upper()
+        st.session_state["agenda_data_exibida"] = data_agenda_final.isoformat()
+        nome_adv_limpo = nome_adv_sessao
+        nome_interno_limpo = _normalizar_espacos(nome_interno).upper()
+        mae_limpo = _normalizar_espacos(mae).upper()
         cpf_digitado = cpf.strip()
         cpf_limpo, erro_cpf = _validar_e_formatar_cpf(cpf_digitado)
 
@@ -629,44 +812,83 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
             )
         elif not supabase:
             st.error("❌ Cliente do Supabase indisponível.")
+        elif not valor_filtro:
+            st.error("❌ Não foi possível identificar o advogado(a) da sessão.")
         else:
-            payload = {
-                "data_agenda": data_agenda_final.isoformat(),
-                "nome_adv": nome_adv_limpo,
-                "email": email_adv_sessao or None,
-                "nome_interno": nome_interno_limpo,
-                "mae": mae_limpo or None,
-                "data_nasc": data_nasc.isoformat() if data_nasc else None,
-                "cpf": cpf_limpo or None,
-                COLUNA_ENVIO_EMAIL: False,
-                "data_reg": datetime.now(timezone.utc).isoformat(),
-            }
-
-            try:
-                supabase.table(TABELA_AGENDA).insert(payload).execute()
-
-                st.session_state["ultimo_agendamento"] = {
-                    "data_agenda": data_agenda_final.strftime("%d/%m/%Y"),
+            consulta_ok, ja_existe = _checar_duplicidade_agendamento(
+                supabase=supabase,
+                data_agenda_iso=data_agenda_final.isoformat(),
+                nome_interno_limpo=nome_interno_limpo,
+                campo_filtro=campo_filtro,
+                valor_filtro=valor_filtro,
+            )
+            if not consulta_ok:
+                st.error(
+                    "❌ Não foi possível verificar agendamentos duplicados no Supabase. Tente novamente."
+                )
+            elif ja_existe:
+                st.warning(
+                    f"⚠️ Já existe um agendamento registrado para **{nome_interno_limpo}** "
+                    f"na data **{data_agenda_final.strftime('%d/%m/%Y')}**."
+                )
+            else:
+                payload = {
+                    "data_agenda": data_agenda_final.isoformat(),
                     "nome_adv": nome_adv_limpo,
+                    "email": email_adv_sessao or None,
                     "nome_interno": nome_interno_limpo,
-                    "mae": mae_limpo or "-",
-                    "data_nasc": data_nasc.strftime("%d/%m/%Y") if data_nasc else "-",
-                    "cpf": cpf_limpo or "-",
+                    "mae": mae_limpo or None,
+                    "data_nasc": data_nasc.isoformat() if data_nasc else None,
+                    "cpf": cpf_limpo or None,
+                    COLUNA_ENVIO_EMAIL: False,
+                    "data_reg": datetime.now(timezone.utc).isoformat(),
                 }
-                st.rerun()
-            except Exception as exc:
-                print(f"[ERRO SUPABASE AGENDA INSERT] {exc}")
-                st.error("❌ Erro ao registrar o agendamento no Supabase. Tente novamente ou contate o administrador.")
+
+                try:
+                    supabase.table(TABELA_AGENDA).insert(payload).execute()
+
+                    dados_confirmacao = {
+                        "data_agenda": data_agenda_final.strftime("%d/%m/%Y"),
+                        "nome_adv": nome_adv_limpo,
+                        "nome_interno": nome_interno_limpo,
+                        "mae": mae_limpo or "-",
+                        "data_nasc": data_nasc.strftime("%d/%m/%Y") if data_nasc else "-",
+                        "cpf": cpf_limpo or "-",
+                    }
+                    if (
+                        data_exibida_anterior
+                        and data_exibida_anterior != data_agenda_final.isoformat()
+                    ):
+                        dados_confirmacao["data_anterior"] = _formatar_data_br(data_exibida_anterior)
+
+                    st.session_state["ultimo_agendamento"] = dados_confirmacao
+                    st.session_state.pop("agenda_data_exibida", None)
+                    st.rerun()
+                except Exception as exc:
+                    msg_erro = str(exc)
+                    if "23505" in msg_erro or "duplicate key" in msg_erro.lower():
+                        st.warning(
+                            f"⚠️ Já existe um agendamento registrado para **{nome_interno_limpo}** "
+                            f"na data **{data_agenda_final.strftime('%d/%m/%Y')}**."
+                        )
+                    else:
+                        print(f"[ERRO SUPABASE AGENDA INSERT] {exc}")
+                        st.error("❌ Erro ao registrar o agendamento no Supabase. Tente novamente ou contate o administrador.")
+    else:
+        st.session_state["agenda_data_exibida"] = data_agenda_calculada.isoformat()
 
     with st.expander("📋 Meus agendamentos registrados", expanded=False):
         if not supabase:
             st.info("Conexão com o Supabase indisponível.")
             return
+        if not valor_filtro:
+            st.info("Não foi possível identificar o advogado(a) para listar os agendamentos.")
+            return
         try:
             res_lista = (
                 supabase.table(TABELA_AGENDA)
-                .select("num_reg, data_agenda, nome_adv, email, nome_interno, mae, data_nasc, cpf, data_reg")
-                .eq("nome_adv", nome_adv_sessao)
+                .select("num_reg, data_agenda, nome_interno, mae, data_nasc, cpf, data_reg")
+                .eq(campo_filtro, valor_filtro)
                 .order("data_agenda", desc=True)
                 .order("num_reg", desc=True)
                 .limit(50)
@@ -680,8 +902,6 @@ def render_agendamento_adv(supabase_client: Client | None = None) -> None:
                     {
                         "Nº": item.get("num_reg"),
                         "Data Agenda": _formatar_data_br(item.get("data_agenda")),
-                        "Advogado(a)": item.get("nome_adv") or "-",
-                        "E-mail": item.get("email") or "-",
                         "Interno": item.get("nome_interno") or "-",
                         "Mãe": item.get("mae") or "-",
                         "Nascimento": _formatar_data_br(item.get("data_nasc")),

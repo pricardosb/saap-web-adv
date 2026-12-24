@@ -1,4 +1,5 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
+import re
 import bcrypt
 import secrets
 import streamlit as st
@@ -7,7 +8,12 @@ from supabase import create_client, Client
 
 TABELA_ADVOGADOS = "advogados"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
-STATUS_ATIVO = "ATIVO"  # Ajuste para "CONFIRMADO" ou "ATIVA" se acesso_LOGIN_ADV.py exigir outro valor
+STATUS_ATIVO = "ATIVO"
+_REGEX_EMAIL = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
+
+
+def _validar_email(email: str) -> bool:
+    return _REGEX_EMAIL.match(email or "") is not None
 
 
 def obter_supabase() -> Client | None:
@@ -20,7 +26,7 @@ def obter_supabase() -> Client | None:
         return None
     except Exception as exc:
         print(f"[ERRO SUPABASE INIT] {exc}")
-        st.error(f"❌ Falha ao conectar ao Supabase: {exc}")
+        st.error("❌ Falha ao conectar ao Supabase.")
         return None
 
 
@@ -36,11 +42,133 @@ def _verificar_senha(senha_digitada: str, senha_hash: str) -> bool:
         return False
 
 
+def _buscar_email_pendente_por_token(supabase: Client, token_url: str) -> str:
+    candidatos_token = [token_url]
+    token_lower = token_url.lower()
+    if token_lower != token_url:
+        candidatos_token.append(token_lower)
+
+    for tok in candidatos_token:
+        try:
+            res_email = (
+                supabase.table(TABELA_ADVOGADOS)
+                .select("email")
+                .eq("token", tok)
+                .eq("status", STATUS_PENDENTE)
+                .order("num_reg", desc=True)
+                .limit(1)
+                .execute()
+            )
+            if res_email.data:
+                email_encontrado = str(res_email.data[0].get("email") or "").strip().lower()
+                if email_encontrado:
+                    return email_encontrado
+        except Exception as exc:
+            print(f"[ERRO BUSCA EMAIL POR TOKEN] {exc}")
+            break
+    return ""
+
+
 def _voltar_ao_menu() -> None:
     st.session_state["ativacao_concluida"] = False
+    st.session_state.pop("ultimo_token_ativado", None)
     st.session_state["pagina"] = "menu"
     st.query_params.clear()
     st.rerun()
+
+
+def _limpar_parametros_ativacao() -> None:
+    st.session_state["ativacao_concluida"] = False
+    st.session_state.pop("ultimo_token_ativado", None)
+    st.session_state["pagina"] = "confirmar_acesso"
+    st.query_params.clear()
+    st.rerun()
+
+
+def _ativar_enter_confirmacao() -> None:
+    st.iframe(
+        """
+        <script>
+        (function() {
+            try {
+                if (window.frameElement) {
+                    window.frameElement.style.display = "none";
+                    const cont = window.frameElement.closest('[data-testid="stElementContainer"]');
+                    if (cont && !cont.querySelector("input, button")) {
+                        cont.style.display = "none";
+                    }
+                }
+            } catch (e) {}
+
+            const doc = window.parent.document;
+            if (doc._enterConfirmFormBound) return;
+            doc._enterConfirmFormBound = true;
+
+            function ehFormConfirmacao(form) {
+                if (!form) return false;
+                const btn = form.querySelector('[data-testid="stFormSubmitButton"] button');
+                const textoBtn = (btn ? btn.textContent : "").toLowerCase();
+                return textoBtn.includes("confirmar e ativar cadastro");
+            }
+
+            doc.addEventListener("keydown", function(e) {
+                if (e.key !== "Enter" || e.isComposing) return;
+                const el = e.target;
+                if (!el || el.tagName !== "INPUT") return;
+                if (
+                    el.type === "checkbox" ||
+                    el.type === "radio" ||
+                    el.type === "submit" ||
+                    el.type === "button" ||
+                    el.type === "hidden"
+                ) return;
+
+                const form = el.closest('[data-testid="stForm"]');
+                if (!ehFormConfirmacao(form)) return;
+
+                e.preventDefault();
+                e.stopImmediatePropagation();
+
+                const focusables = Array.from(
+                    form.querySelectorAll(
+                        'input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"])'
+                    )
+                ).filter(item => item.offsetParent !== null);
+
+                const idx = focusables.indexOf(el);
+                if (idx === -1) return;
+
+                if (idx + 1 < focusables.length) {
+                    focusables[idx + 1].focus();
+                    if (typeof focusables[idx + 1].select === "function") {
+                        focusables[idx + 1].select();
+                    }
+                    return;
+                }
+
+                if (e.repeat) return;
+                const agora = Date.now();
+                if (form._lastEnterConfirmSubmit && agora - form._lastEnterConfirmSubmit < 600) return;
+                form._lastEnterConfirmSubmit = agora;
+
+                const btnSubmit =
+                    form.querySelector('[data-testid="stFormSubmitButton"] button') ||
+                    form.querySelector('button[type="submit"]');
+                if (!btnSubmit || btnSubmit.disabled) return;
+
+                el.blur();
+                setTimeout(function() {
+                    if (doc.body.contains(btnSubmit) && !btnSubmit.disabled) {
+                        btnSubmit.click();
+                    }
+                }, 60);
+            }, true);
+        })();
+        </script>
+        """,
+        height=1,
+        width=1,
+    )
 
 
 def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
@@ -61,30 +189,29 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
         st.query_params.get("email") or st.query_params.get("mail") or ""
     ).strip().lower()
 
-    supabase_lookup = supabase_client if supabase_client is not None else obter_supabase()
-
-    if token_url and not email_url and supabase_lookup:
-        try:
-            res_email = (
-                supabase_lookup.table(TABELA_ADVOGADOS)
-                .select("email")
-                .eq("token", token_url)
-                .limit(1)
-                .execute()
-            )
-            if res_email.data:
-                email_url = str(res_email.data[0].get("email") or "").strip().lower()
-        except Exception as exc:
-            print(f"[ERRO BUSCA EMAIL POR TOKEN] {exc}")
+    ultimo_token_ativado = str(st.session_state.get("ultimo_token_ativado") or "").strip().lower()
+    if (
+        token_url
+        and st.session_state.get("ativacao_concluida")
+        and token_url.lower() != ultimo_token_ativado
+    ):
+        st.session_state["ativacao_concluida"] = False
+        st.session_state.pop("ultimo_token_ativado", None)
 
     if st.session_state["ativacao_concluida"]:
         st.success(
             "🎉 **Cadastro confirmado e ativado com sucesso!**\n\n"
             "Seu e-mail e senha foram validados, e o sistema já está liberado para uso."
         )
-        if st.button("Voltar ao Menu", key="btn_pos_ativacao_menu", use_container_width=True):
+        if st.button("Voltar ao Menu", key="btn_pos_ativacao_menu", width="stretch"):
             _voltar_ao_menu()
         return
+
+    supabase_lookup = None
+    if token_url and not email_url:
+        supabase_lookup = supabase_client if supabase_client is not None else obter_supabase()
+        if supabase_lookup:
+            email_url = _buscar_email_pendente_por_token(supabase_lookup, token_url)
 
     with st.form("form_confirmacao"):
         email_digitado = st.text_input(
@@ -92,12 +219,14 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
             value=email_url,
             autocomplete="email",
             disabled=bool(email_url),
+            key=f"confirm_email_{'locked' if email_url else 'free'}",
         )
         token_digitado = st.text_input(
             "Token de Ativação recebido por e-mail *",
             value=token_url,
             autocomplete="off",
             disabled=bool(token_url),
+            key=f"confirm_token_{'locked' if token_url else 'free'}",
         )
         senha_digitada = st.text_input(
             "Senha *",
@@ -105,8 +234,19 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
             placeholder="Digite sua senha cadastrada",
             help="Digite a sua senha cadastrada no formulário de primeiro acesso para confirmar a ativação.",
             autocomplete="current-password",
+            key="confirm_senha",
         )
-        btn_confirmar = st.form_submit_button("Confirmar e Ativar Cadastro", use_container_width=True)
+        btn_confirmar = st.form_submit_button("Confirmar e Ativar Cadastro", width="stretch")
+
+    _ativar_enter_confirmacao()
+
+    if email_url or token_url:
+        if st.button(
+            "🔄 Digitar outro e-mail / token",
+            key="btn_liberar_campos_ativacao",
+            width="stretch",
+        ):
+            _limpar_parametros_ativacao()
 
     if not btn_confirmar:
         return
@@ -118,7 +258,15 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
         st.error("❌ Preencha o e-mail, o token de ativação e a senha cadastrada.")
         return
 
-    supabase = supabase_lookup if supabase_lookup is not None else obter_supabase()
+    if not _validar_email(email_alvo):
+        st.error("❌ Informe um e-mail cadastrado válido.")
+        return
+
+    supabase = (
+        supabase_client
+        if supabase_client is not None
+        else (supabase_lookup if supabase_lookup is not None else obter_supabase())
+    )
     if not supabase:
         return
 
@@ -127,54 +275,11 @@ def render_confirmar_acesso(supabase_client: Client | None = None) -> None:
             supabase.table(TABELA_ADVOGADOS)
             .select("num_reg, email, senha, token, status")
             .eq("email", email_alvo)
-            .limit(1)
+            .order("num_reg", desc=True)
+            .limit(20)
             .execute()
         )
         registros = resposta.data if resposta.data else []
 
         if not registros:
-            st.error("❌ E-mail não encontrado na base de dados.")
-            return
-
-        usuario = registros[0]
-        num_reg = usuario.get("num_reg")
-        status_atual = str(usuario.get("status") or "").strip().upper()
-        token_salvo = str(usuario.get("token") or "").strip()
-        senha_hash = str(usuario.get("senha") or "").strip()
-
-        if status_atual == STATUS_ATIVO.upper():
-            st.info("ℹ️ Este cadastro já foi ativado anteriormente e está liberado para uso.")
-            return
-
-        if status_atual != STATUS_PENDENTE.upper():
-            st.warning("⚠️ Este cadastro não está pendente de ativação. Contate o administrador.")
-            return
-
-        if not _verificar_senha(senha_digitada, senha_hash):
-            st.error("❌ Senha incorreta. Digite a sua senha cadastrada.")
-            return
-
-        if not token_salvo or not secrets.compare_digest(token_salvo, token_alvo):
-            st.error("❌ Token inválido ou incorreto.")
-            return
-
-        query_update = supabase.table(TABELA_ADVOGADOS).update(
-            {"status": STATUS_ATIVO, "token": ""}
-        )
-        if num_reg is not None:
-            query_update = query_update.eq("num_reg", num_reg)
-        else:
-            query_update = query_update.eq("email", email_alvo)
-
-        atualizacao = query_update.execute()
-
-        if not atualizacao.data:
-            st.warning("⚠️ Não foi possível concluir a ativação. Verifique se o token já foi utilizado.")
-            return
-
-        st.session_state["ativacao_concluida"] = True
-        st.rerun()
-
-    except Exception as exc:
-        print(f"[ERRO ATIVACAO SUPABASE] {exc}")
-        st.error(f"❌ Erro ao processar a ativação no Supabase: {exc}")
+            st.error("❌ E-mail

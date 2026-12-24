@@ -6,15 +6,14 @@ import secrets
 import smtplib
 import importlib
 from datetime import datetime, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
+from email.message import EmailMessage
 from email.utils import formataddr
 from urllib.parse import quote
 import streamlit as st
-import streamlit.components.v1 as components
 from supabase import Client
 
 
+TABELA_ADVOGADOS = "advogados"
 UFS_VALIDAS = {
     "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
     "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
@@ -22,8 +21,9 @@ UFS_VALIDAS = {
 }
 
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
-
 APP_URL_PADRAO = "https://saap-web-advogado.streamlit.app"
+_REGEX_EMAIL = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
+
 
 def _apenas_digitos(valor: str) -> str:
     return re.sub(r"\D", "", valor or "")
@@ -70,8 +70,7 @@ def _normalizar_e_validar_oab(oab: str):
 
 
 def _validar_email(email: str) -> bool:
-    padrao = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
-    return re.match(padrao, email) is not None
+    return _REGEX_EMAIL.fullmatch(email or "") is not None
 
 
 def _validar_forca_senha(senha: str) -> bool:
@@ -113,7 +112,8 @@ def _obter_config_email():
         senha_app = re.sub(r"\s+", "", senha_app_raw)
         app_url = str(st.secrets.get("APP_URL", "")).strip().rstrip("/") or APP_URL_PADRAO
     except Exception as exc:
-        return None, None, "", f"Não foi possível ler `st.secrets`: {exc}"
+        print(f"[ERRO LEITURA SECRETS EMAIL] {exc}")
+        return None, None, "", "Não foi possível ler as configurações de e-mail em `st.secrets`."
 
     if not remetente or not senha_app:
         return None, None, app_url, (
@@ -129,15 +129,15 @@ def _montar_email_confirmacao(
     nome: str,
     oab: str,
     token: str,
-    app_url: str = "",
-) -> MIMEMultipart:
+    app_url: str = APP_URL_PADRAO,
+) -> EmailMessage:
     """
-    Monta mensagem MIME (texto simples + HTML escapado) com:
+    Monta mensagem EmailMessage (texto simples + HTML escapado em UTF-8) com:
     - confirmação de que as informações foram salvas;
     - esclarecimentos sobre a necessidade de copiar o token e acessar o link de ativação;
     - aviso de que, após confirmado o cadastro ativo, o sistema estará liberado para uso;
     - caixa do token em fonte monoespaçada com seleção automática (user-select: all);
-    - botão e link direto para a página de ativação quando APP_URL está configurado.
+    - botão e link direto para a página de ativação quando APP_URL está definido.
     """
     nome_esc = html.escape(nome)
     oab_esc = html.escape(oab)
@@ -208,7 +208,7 @@ def _montar_email_confirmacao(
     )
 
     corpo_html = f"""<!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 <head><meta charset="UTF-8"></head>
 <body style="font-family: Arial, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px;">
     <div style="max-width: 600px; background: #ffffff; padding: 30px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); margin: auto;">
@@ -250,12 +250,12 @@ def _montar_email_confirmacao(
 </body>
 </html>"""
 
-    msg = MIMEMultipart("alternative")
+    msg = EmailMessage()
     msg["Subject"] = "SAAP WEB - Confirmação de Cadastro (Advocacia)"
     msg["From"] = formataddr(("SAAP WEB", remetente))
     msg["To"] = destinatario
-    msg.attach(MIMEText(corpo_texto, "plain", "utf-8"))
-    msg.attach(MIMEText(corpo_html, "html", "utf-8"))
+    msg.set_content(corpo_texto)
+    msg.add_alternative(corpo_html, subtype="html")
     return msg
 
 
@@ -268,9 +268,6 @@ def _enviar_email_confirmacao(destinatario: str, nome: str, oab: str, token: str
     if erro_cfg:
         print(f"[ERRO CONFIG EMAIL] {erro_cfg}")
         return False, erro_cfg
-
-    if not app_url:
-        print("[AVISO] APP_URL não configurado em st.secrets — e-mail enviado sem botão/link direto.")
 
     msg = _montar_email_confirmacao(
         remetente=remetente,
@@ -287,7 +284,7 @@ def _enviar_email_confirmacao(destinatario: str, nome: str, oab: str, token: str
             server.starttls()
             server.ehlo()
             server.login(remetente, senha_app)
-            server.sendmail(remetente, [destinatario], msg.as_string())
+            server.send_message(msg)
         return True, ""
     except smtplib.SMTPAuthenticationError as exc:
         print(f"[ERRO SMTP AUTH] {exc}")
@@ -298,6 +295,28 @@ def _enviar_email_confirmacao(destinatario: str, nome: str, oab: str, token: str
     except Exception as exc:
         print(f"[ERRO SMTP] {exc}")
         return False, "Falha na comunicação com o servidor de e-mail."
+
+
+def _reverter_cadastro_pendente(
+    supabase_client: Client,
+    num_reg,
+    token_gravado: str,
+) -> bool:
+    if num_reg is None:
+        return False
+    try:
+        res_del = (
+            supabase_client.table(TABELA_ADVOGADOS)
+            .delete()
+            .eq("num_reg", num_reg)
+            .eq("status", STATUS_PENDENTE)
+            .eq("token", token_gravado)
+            .execute()
+        )
+        return bool(res_del.data)
+    except Exception as exc:
+        print(f"[ERRO SUPABASE ROLLBACK INSERT] {exc}")
+        return False
 
 
 def _carregar_modulo_lgpd():
@@ -337,7 +356,7 @@ def _render_conteudo_lgpd(supabase_client: Client | None = None) -> None:
                 return
 
     if erro:
-        st.caption(f"Aviso ao carregar LGPD.py: {erro}")
+        print(f"[AVISO LGPD IMPORT] {erro}")
 
     st.markdown(
         "Termo de Ciência e Consentimento — Lei Geral de Proteção de Dados "
@@ -347,28 +366,55 @@ def _render_conteudo_lgpd(supabase_client: Client | None = None) -> None:
 
 
 def _ativar_enter_proximo_campo() -> None:
-    components.html(
+    st.iframe(
         """
         <script>
         (function() {
+            try {
+                if (window.frameElement) {
+                    window.frameElement.style.display = "none";
+                    const cont = window.frameElement.closest('[data-testid="stElementContainer"]');
+                    if (cont && !cont.querySelector("input, button")) {
+                        cont.style.display = "none";
+                    }
+                }
+            } catch (e) {}
+
             const doc = window.parent.document;
-            if (doc._enterNextFieldBound) return;
-            doc._enterNextFieldBound = true;
+            if (doc._enterCadastroFormBound) return;
+            doc._enterCadastroFormBound = true;
+
+            function ehFormCadastro(form) {
+                if (!form) return false;
+                if (form.querySelector('.saap-form-cadastro-marker')) return true;
+                const btn = form.querySelector('[data-testid="stFormSubmitButton"] button');
+                const textoBtn = (btn ? btn.textContent : "").toLowerCase();
+                return textoBtn.includes("solicitar cadastro");
+            }
 
             doc.addEventListener("keydown", function(e) {
-                if (e.key !== "Enter") return;
+                if (e.key !== "Enter" || e.isComposing) return;
                 const el = e.target;
                 if (!el || el.tagName !== "INPUT") return;
-                if (el.type === "checkbox" || el.type === "submit" || el.type === "button") return;
+                if (
+                    el.type === "checkbox" ||
+                    el.type === "radio" ||
+                    el.type === "submit" ||
+                    el.type === "button" ||
+                    el.type === "hidden" ||
+                    el.readOnly
+                ) return;
 
                 const form = el.closest('[data-testid="stForm"]');
-                if (!form) return;
+                if (!ehFormCadastro(form)) return;
 
                 e.preventDefault();
-                e.stopPropagation();
+                e.stopImmediatePropagation();
 
                 const focusables = Array.from(
-                    form.querySelectorAll('input:not([disabled]):not([type="hidden"]), select:not([disabled])')
+                    form.querySelectorAll(
+                        'input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]), select:not([disabled])'
+                    )
                 ).filter(item => item.offsetParent !== null);
 
                 const idx = focusables.indexOf(el);
@@ -382,8 +428,8 @@ def _ativar_enter_proximo_campo() -> None:
         })();
         </script>
         """,
-        height=0,
-        width=0,
+        height=1,
+        width=1,
     )
 
 
@@ -391,18 +437,18 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     st.markdown(
         """
         <style>
-            [data-testid="stForm"] [data-testid="stVerticalBlock"] {
+            [data-testid="stForm"]:has(.saap-form-cadastro-marker) [data-testid="stVerticalBlock"] {
                 gap: 0.35rem !important;
             }
-            [data-testid="stForm"] .stTextInput,
-            [data-testid="stForm"] .stSelectbox {
+            [data-testid="stForm"]:has(.saap-form-cadastro-marker) .stTextInput,
+            [data-testid="stForm"]:has(.saap-form-cadastro-marker) .stSelectbox {
                 margin-bottom: 0.15rem !important;
             }
-            [data-testid="stForm"] label {
+            [data-testid="stForm"]:has(.saap-form-cadastro-marker) label {
                 margin-bottom: 0.1rem !important;
                 font-size: 0.88rem !important;
             }
-            [data-testid="stForm"] input {
+            [data-testid="stForm"]:has(.saap-form-cadastro-marker) input {
                 padding-top: 0.32rem !important;
                 padding-bottom: 0.32rem !important;
                 min-height: 2.1rem !important;
@@ -416,6 +462,8 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     st.caption("Preencha os dados profissionais para solicitar acesso ao SAAP - WEB.")
 
     with st.form("form_cadastro_adv", clear_on_submit=False):
+        st.markdown('<div class="saap-form-cadastro-marker" style="display:none;"></div>', unsafe_allow_html=True)
+
         col1, col2 = st.columns(2, gap="small")
         with col1:
             nome_completo = st.text_input("Nome completo *")
@@ -436,8 +484,12 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
                 placeholder="Modelo: Adv@2026",
                 help="Modelo: Adv@2026 — Mínimo de 8 caracteres, com letra maiúscula, minúscula, número e caractere especial.",
             )
-            st.caption("Modelo de senha: **Adv@2026** (mín. 8 caracteres, maiúscula, minúscula, número e caractere especial)")
             confirmar_senha = st.text_input("Confirmar senha *", type="password")
+
+        st.caption(
+            "Modelo de senha: **Adv@2026** "
+            "(mín. 8 caracteres, letra maiúscula, minúscula, número e caractere especial)."
+        )
 
         with st.expander("LGPD — Lei nº 13.709/2018 (clique para ler)", expanded=False):
             _render_conteudo_lgpd(supabase_client)
@@ -446,7 +498,7 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
             "Li, compreendi e aceito os termos da Lei nº 13.709/2018 (LGPD)."
         )
 
-        enviado = st.form_submit_button("Solicitar cadastro", use_container_width=True)
+        enviado = st.form_submit_button("Solicitar cadastro", width="stretch")
 
     _ativar_enter_proximo_campo()
 
@@ -477,8 +529,8 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
 
     if not telefone_limpo:
         erros.append("O campo **Telefone / WhatsApp** é obrigatório.")
-    elif len(telefone_limpo) < 10:
-        erros.append("Informe um **Telefone / WhatsApp** válido com DDD.")
+    elif len(telefone_limpo) not in (10, 11):
+        erros.append("Informe um **Telefone / WhatsApp** válido com DDD (10 ou 11 dígitos).")
 
     if not email_limpo:
         erros.append("O campo **E-mail profissional** é obrigatório.")
@@ -535,7 +587,7 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
     }
 
     try:
-        res = supabase_client.table("advogados").insert(payload).execute()
+        res = supabase_client.table(TABELA_ADVOGADOS).insert(payload).execute()
         num_gerado = None
         if res.data and isinstance(res.data, list) and len(res.data) > 0:
             num_gerado = res.data[0].get("num_reg")
@@ -573,9 +625,22 @@ def render_cadastrar_acesso(supabase_client: Client | None = None) -> None:
             "**Depois de confirmado o cadastro ativo, o sistema estará liberado para uso.**"
         )
     else:
-        st.warning(
-            f"⚠️ **As informações foram salvas com sucesso no banco{ref_num}**, "
-            f"mas **não foi possível enviar o e-mail** com o código de ativação para `{email_limpo}`.\n\n"
-            f"Detalhe: {erro_email}\n\n"
-            "O sistema somente estará liberado para uso depois de confirmado o cadastro ativo."
+        revertido = _reverter_cadastro_pendente(
+            supabase_client=supabase_client,
+            num_reg=num_gerado,
+            token_gravado=token_gravado,
         )
+        if revertido:
+            st.error(
+                f"❌ **Não foi possível enviar o e-mail** com o código de ativação para `{email_limpo}`.\n\n"
+                f"Detalhe: {erro_email}\n\n"
+                "O registro temporário foi **removido automaticamente** para que você possa tentar novamente."
+            )
+        else:
+            st.warning(
+                f"⚠️ **As informações foram salvas com sucesso no banco{ref_num}**, "
+                f"mas **não foi possível enviar o e-mail** com o código de ativação para `{email_limpo}`.\n\n"
+                f"Detalhe: {erro_email}\n\n"
+                "O registro permaneceu como pendente e não foi possível removê-lo automaticamente. "
+                "Contate o administrador antes de tentar novo cadastro."
+            )
