@@ -90,13 +90,102 @@ def obter_supabase() -> Client | None:
         return None
 
 
+def _ativar_enter_login() -> None:
+    st.iframe(
+        """
+        <script>
+        (function() {
+            try {
+                if (window.frameElement) {
+                    window.frameElement.style.display = "none";
+                    const cont = window.frameElement.closest('[data-testid="stElementContainer"]');
+                    if (cont && !cont.querySelector("input, button")) {
+                        cont.style.display = "none";
+                    }
+                }
+            } catch (e) {}
+
+            const doc = window.parent.document;
+            if (doc._enterLoginFormBound) return;
+            doc._enterLoginFormBound = true;
+
+            function ehFormLogin(form) {
+                if (!form) return false;
+                const btn = form.querySelector('[data-testid="stFormSubmitButton"] button');
+                const textoBtn = (btn ? btn.textContent : "").toLowerCase();
+                const temCredenciais =
+                    !!form.querySelector('input[autocomplete="username"]') &&
+                    !!form.querySelector('input[autocomplete="current-password"]');
+                return temCredenciais || textoBtn.includes("entrar no sistema");
+            }
+
+            doc.addEventListener("keydown", function(e) {
+                if (e.key !== "Enter" || e.isComposing) return;
+                const el = e.target;
+                if (!el || el.tagName !== "INPUT") return;
+                if (
+                    el.type === "checkbox" ||
+                    el.type === "radio" ||
+                    el.type === "submit" ||
+                    el.type === "button" ||
+                    el.type === "hidden"
+                ) return;
+
+                const form = el.closest('[data-testid="stForm"]');
+                if (!ehFormLogin(form)) return;
+
+                e.preventDefault();
+                e.stopPropagation();
+
+                const focusables = Array.from(
+                    form.querySelectorAll(
+                        'input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"])'
+                    )
+                ).filter(item => item.offsetParent !== null);
+
+                const idx = focusables.indexOf(el);
+                if (idx === -1) return;
+
+                if (idx + 1 < focusables.length) {
+                    focusables[idx + 1].focus();
+                    if (typeof focusables[idx + 1].select === "function") {
+                        focusables[idx + 1].select();
+                    }
+                    return;
+                }
+
+                if (e.repeat) return;
+                const agora = Date.now();
+                if (form._lastEnterSubmit && agora - form._lastEnterSubmit < 600) return;
+                form._lastEnterSubmit = agora;
+
+                const btnSubmit =
+                    form.querySelector('[data-testid="stFormSubmitButton"] button') ||
+                    form.querySelector('button[type="submit"]');
+                if (!btnSubmit || btnSubmit.disabled) return;
+
+                el.blur();
+                setTimeout(function() {
+                    if (doc.body.contains(btnSubmit) && !btnSubmit.disabled) {
+                        btnSubmit.click();
+                    }
+                }, 60);
+            }, true);
+        })();
+        </script>
+        """,
+        height=1,
+        width=1,
+    )
+
+
 def render_tela_login(
     modulo_destino: str = "Agendamento de Entrevista",
     supabase_client: Client | None = None,
 ) -> None:
     titulo_modulo = modulo_destino.replace("_", " ").title()
     st.markdown(
-        "<h2 style='text-align: center; color: #002B7F;'>🔐 Acesso Restrito — Advocacia</h2>",
+        "<h2 style='text-align: center; color: #002B7F;'>🔐 Acesso Restrito — Advogados</h2>",
         unsafe_allow_html=True,
     )
     st.markdown(
@@ -119,7 +208,9 @@ def render_tela_login(
                 placeholder="Digite sua senha cadastrada",
                 autocomplete="current-password",
             )
-            submit_login = st.form_submit_button("Entrar no Sistema", use_container_width=True)
+            submit_login = st.form_submit_button("Entrar no Sistema", width="stretch")
+
+        _ativar_enter_login()
 
         if submit_login:
             identificador_bruto = identificador_input.strip()
@@ -197,10 +288,10 @@ def render_tela_login(
     st.markdown("---")
     col_a, col_b = st.columns(2)
     with col_a:
-        if st.button("📝 Fazer Cadastro", use_container_width=True, key="btn_ir_cadastro_login"):
+        if st.button("📝 Fazer Cadastro", width="stretch", key="btn_ir_cadastro_login"):
             st.session_state["pagina"] = "cadastrar_acesso"
             st.rerun()
     with col_b:
-        if st.button("🔑 Esqueci a Senha", use_container_width=True, key="btn_ir_esqueci_senha_login"):
+        if st.button("🔑 Esqueci a Senha", width="stretch", key="btn_ir_esqueci_senha_login"):
             st.session_state["pagina"] = "esqueci_senha"
             st.rerun()
