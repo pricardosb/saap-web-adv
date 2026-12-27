@@ -36,6 +36,11 @@ except Exception:
 
 
 TABELA_AGENDA = "agenda_adv"
+COLUNAS_SELECT_BASE = (
+    "num_reg, data_agenda, nome_adv, email, "
+    "nome_interno, mae, data_nasc, cpf, data_reg, envio_email"
+)
+COLUNAS_SELECT_COM_LOCAL = f"{COLUNAS_SELECT_BASE}, pavilhao, cela"
 ROTINA_LOG = "seguranca_ADV"
 FUSO_BAHIA = timezone(timedelta(hours=-3))
 HORA_CORTE_HORA = 16
@@ -127,6 +132,13 @@ def _formatar_datahora_br(valor: str | None) -> str:
         return str(valor)
 
 
+def _formatar_texto_opcional(valor: object) -> str:
+    if valor is None:
+        return "-"
+    texto = normalizar_espacos(str(valor))
+    return texto if texto else "-"
+
+
 def _formatar_identificacao_interno(item: dict) -> str:
     mae = normalizar_espacos(item.get("mae"))
     if mae and mae != "-":
@@ -141,6 +153,17 @@ def _formatar_identificacao_interno(item: dict) -> str:
         return f"CPF: {cpf}"
 
     return "-"
+
+
+def _erro_coluna_inexistente(exc: Exception) -> bool:
+    texto = f"{getattr(exc, 'code', '')} {getattr(exc, 'message', '')} {exc}".lower()
+    return (
+        "42703" in texto
+        or "pgrst204" in texto
+        or "does not exist" in texto
+        or "could not find" in texto
+        or ("column" in texto and ("pavilhao" in texto or "cela" in texto))
+    )
 
 
 def _registrar_evento_log(
@@ -184,23 +207,24 @@ def _buscar_agendamentos_por_data(
     supabase: Client,
     data_alvo: date,
 ) -> tuple[list[dict], str | None]:
-    try:
-        res = (
-            supabase.table(TABELA_AGENDA)
-            .select(
-                "num_reg, data_agenda, nome_adv, email, "
-                "nome_interno, mae, data_nasc, cpf, data_reg, envio_email"
+    for idx, colunas in enumerate((COLUNAS_SELECT_COM_LOCAL, COLUNAS_SELECT_BASE)):
+        try:
+            res = (
+                supabase.table(TABELA_AGENDA)
+                .select(colunas)
+                .eq("data_agenda", data_alvo.isoformat())
+                .order("data_reg", desc=False)
+                .order("num_reg", desc=False)
+                .execute()
             )
-            .eq("data_agenda", data_alvo.isoformat())
-            .order("data_reg", desc=False)
-            .order("num_reg", desc=False)
-            .execute()
-        )
-        dados = res.data if isinstance(res.data, list) else []
-        return dados, None
-    except Exception as exc:
-        print(f"[ERRO CONSULTA RELATORIO SEGURANCA] {type(exc).__name__}: {exc}")
-        return [], "Não foi possível consultar os agendamentos no banco de dados."
+            dados = res.data if isinstance(res.data, list) else []
+            return dados, None
+        except Exception as exc:
+            if idx == 0 and _erro_coluna_inexistente(exc):
+                continue
+            print(f"[ERRO CONSULTA RELATORIO SEGURANCA] {type(exc).__name__}: {exc}")
+            return [], "Não foi possível consultar os agendamentos no banco de dados."
+    return [], "Não foi possível consultar os agendamentos no banco de dados."
 
 
 def _montar_tabela_html_preview(
@@ -223,21 +247,24 @@ def _montar_tabela_html_preview(
 
     linhas_html = []
     for idx, item in enumerate(agendamentos, start=1):
-        num_reg = str(item.get("num_reg")) if item.get("num_reg") is not None else "-"
         nome_adv = normalizar_espacos(item.get("nome_adv")) or "-"
-        email_adv = str(item.get("email") or "-").strip() or "-"
         nome_interno = normalizar_espacos(item.get("nome_interno")) or "-"
         identificacao = _formatar_identificacao_interno(item)
+        pavilhao_raw = item.get("pavilhao")
+        if pavilhao_raw is None or not str(pavilhao_raw).strip():
+            pavilhao_raw = item.get("pav")
+        pavilhao = _formatar_texto_opcional(pavilhao_raw)
+        cela = _formatar_texto_opcional(item.get("cela"))
         data_reg_br = _formatar_datahora_br(item.get("data_reg"))
 
         linhas_html.append(
             "<tr>"
             f"<td style='text-align:center; font-weight:700;'>{idx}</td>"
-            f"<td style='text-align:center;'>{html.escape(num_reg)}</td>"
-            f"<td>{html.escape(nome_adv)}"
-            f"<span class='saap-relatorio-subemail'>{html.escape(email_adv)}</span></td>"
+            f"<td>{html.escape(nome_adv)}</td>"
             f"<td>{html.escape(nome_interno)}</td>"
             f"<td>{html.escape(identificacao)}</td>"
+            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(pavilhao)}</td>"
+            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(cela)}</td>"
             f"<td style='text-align:center; white-space:nowrap;'>{html.escape(data_reg_br)}</td>"
             "</tr>"
         )
@@ -256,11 +283,12 @@ def _montar_tabela_html_preview(
         "<div class='saap-relatorio-scroll'>"
         "<table class='saap-relatorio-table'>"
         "<thead><tr>"
-        "<th>ORD</th>"
-        "<th>Nº</th>"
+        "<th>ORDEM</th>"
         "<th style='text-align:left;'>ADVOGADO(A)</th>"
         "<th style='text-align:left;'>INTERNO</th>"
         "<th style='text-align:left;'>MÃE/CPF/NASC</th>"
+        "<th>PAVILHÃO</th>"
+        "<th>CELA</th>"
         "<th>DATA CADASTRO</th>"
         "</tr></thead>"
         f"<tbody>{''.join(linhas_html)}</tbody>"
