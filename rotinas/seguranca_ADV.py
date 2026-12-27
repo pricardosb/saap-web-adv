@@ -13,7 +13,10 @@ import streamlit.components.v1 as components
 from docx import Document
 from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.shared import Cm, Pt
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Cm, Pt, RGBColor
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from supabase import Client
 
 try:
@@ -286,21 +289,130 @@ def _montar_dataframe_relatorio(agendamentos: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(linhas)
 
 
-def _gerar_anexo_excel(data_alvo: date, agendamentos: list[dict]) -> tuple[bytes, str, str, str]:
+def _gerar_anexo_excel(
+    data_alvo: date,
+    agendamentos: list[dict],
+    agora: datetime | None = None,
+) -> tuple[bytes, str, str, str]:
+    referencia = agora if agora is not None else _agora_bahia()
+    data_br = data_alvo.strftime("%d/%m/%Y")
+    qtd = len(agendamentos)
+    termo = "agendamento" if qtd == 1 else "agendamentos"
+    gerado_em = referencia.strftime("%d/%m/%Y %H:%M")
+    fim_semana, completa, msg_status = _avaliar_fechamento_agenda(data_alvo, agora=referencia)
+    icone_status = "✅" if completa else ("ℹ️" if fim_semana else "⚠️")
+
     df = _montar_dataframe_relatorio(agendamentos)
     nome_arquivo = f"relatorio_adv_seguranca_{data_alvo.strftime('%d-%m-%Y')}.xlsx"
     buffer = io.BytesIO()
 
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        df.to_excel(writer, index=False, sheet_name="AGENDAMENTOS")
+        df.to_excel(writer, index=False, sheet_name="AGENDAMENTOS", startrow=3)
         ws = writer.sheets["AGENDAMENTOS"]
+
+        cor_azul = "002B7F"
+        cor_vermelho = "CE1126"
+        cor_header_tab = "EEF3FB"
+        cor_zebra = "F8FAFD"
+        cor_branco = "FFFFFF"
+        cor_borda = "D7E0EF"
+        cor_status_bg = "ECFDF3" if completa else "FFF8E1"
+        cor_status_fg = "065F46" if completa else "7C4A03"
+
+        borda_fina = Side(border_style="thin", color=cor_borda)
+        borda_vermelha = Side(border_style="medium", color=cor_vermelho)
+        borda_celula = Border(left=borda_fina, right=borda_fina, top=borda_fina, bottom=borda_fina)
+
+        num_cols = len(df.columns)
+        ws.views.sheetView[0].showGridLines = False
+
+        # Linha 1: Título institucional
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=num_cols)
+        c_titulo = ws.cell(row=1, column=1, value="RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS")
+        c_titulo.font = Font(name="Arial", size=13, bold=True, color="FFFFFF")
+        c_titulo.fill = PatternFill("solid", fgColor=cor_azul)
+        c_titulo.alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[1].height = 28
+
+        # Linha 2: Subtítulo com borda inferior vermelha
+        ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=num_cols)
+        c_sub = ws.cell(
+            row=2,
+            column=1,
+            value=f"Data: {data_br}   |   Total: {qtd} {termo}   |   Consultado em: {gerado_em} (Bahia)",
+        )
+        c_sub.font = Font(name="Arial", size=10, color="E5E7EB")
+        c_sub.fill = PatternFill("solid", fgColor=cor_azul)
+        c_sub.alignment = Alignment(horizontal="center", vertical="center")
+        for col in range(1, num_cols + 1):
+            ws.cell(row=2, column=col).border = Border(bottom=borda_vermelha)
+        ws.row_dimensions[2].height = 20
+
+        # Linha 3: Barra de alerta/status
+        ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=num_cols)
+        c_status = ws.cell(row=3, column=1, value=f"{icone_status} {msg_status}")
+        c_status.font = Font(name="Arial", size=9.5, bold=True, color=cor_status_fg)
+        c_status.fill = PatternFill("solid", fgColor=cor_status_bg)
+        c_status.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        for col in range(1, num_cols + 1):
+            ws.cell(row=3, column=col).border = borda_celula
+        ws.row_dimensions[3].height = 24
+
+        # Linha 4: Cabeçalho da tabela
+        colunas_centralizadas = {"ORDEM", "PAVILHÃO", "CELA", "DATA CADASTRO"}
+        ws.row_dimensions[4].height = 22
+        for col_idx, col_name in enumerate(df.columns, start=1):
+            cell = ws.cell(row=4, column=col_idx)
+            cell.font = Font(name="Arial", size=9.5, bold=True, color=cor_azul)
+            cell.fill = PatternFill("solid", fgColor=cor_header_tab)
+            cell.border = borda_celula
+            cell.alignment = Alignment(
+                horizontal="center" if col_name in colunas_centralizadas else "left",
+                vertical="center",
+            )
+
+        # Linhas de dados (zebra striping)
+        for r_idx in range(len(df)):
+            excel_row = 5 + r_idx
+            bg = cor_zebra if (r_idx + 1) % 2 == 0 else cor_branco
+            ws.row_dimensions[excel_row].height = 19
+            for col_idx, col_name in enumerate(df.columns, start=1):
+                cell = ws.cell(row=excel_row, column=col_idx)
+                is_ordem = col_name == "ORDEM"
+                cell.font = Font(name="Arial", size=9.5, bold=is_ordem, color="1F2937")
+                cell.fill = PatternFill("solid", fgColor=bg)
+                cell.border = borda_celula
+                cell.alignment = Alignment(
+                    horizontal="center" if col_name in colunas_centralizadas else "left",
+                    vertical="center",
+                    wrap_text=True,
+                )
+
+        # Largura automática ajustada + congelar cabeçalho
+        larguras_min = {
+            "ORDEM": 9,
+            "ADVOGADO(A)": 28,
+            "INTERNO": 28,
+            "MÃE/CPF/NASC": 28,
+            "PAVILHÃO": 12,
+            "CELA": 10,
+            "DATA CADASTRO": 18,
+        }
         for col_idx, col_name in enumerate(df.columns, start=1):
             max_len = max(
                 [len(str(col_name))]
                 + [len(str(val)) for val in df[col_name].astype(str).tolist()]
             )
-            col_letter = ws.cell(row=1, column=col_idx).column_letter
-            ws.column_dimensions[col_letter].width = min(max_len + 3, 45)
+            col_letter = ws.cell(row=4, column=col_idx).column_letter
+            largura = max(larguras_min.get(col_name, 12), min(max_len + 3, 46))
+            ws.column_dimensions[col_letter].width = largura
+
+        ws.freeze_panes = "A5"
+        ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 0
 
     buffer.seek(0)
     return (
@@ -309,6 +421,35 @@ def _gerar_anexo_excel(data_alvo: date, agendamentos: list[dict]) -> tuple[bytes
         "application",
         "vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+
+def _definir_sombreamento_celula(cell, cor_hex: str) -> None:
+    shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{cor_hex}"/>')
+    cell._tc.get_or_add_tcPr().append(shading)
+
+
+def _definir_bordas_celula(
+    cell,
+    cor_hex: str = "D7E0EF",
+    bottom_hex: str | None = None,
+    bottom_sz: str = "18",
+) -> None:
+    tc_pr = cell._tc.get_or_add_tcPr()
+    tc_borders = OxmlElement("w:tcBorders")
+    for lado in ("top", "left", "bottom", "right"):
+        b = OxmlElement(f"w:{lado}")
+        if lado == "bottom" and bottom_hex:
+            b.set(qn("w:val"), "single")
+            b.set(qn("w:sz"), bottom_sz)
+            b.set(qn("w:space"), "0")
+            b.set(qn("w:color"), bottom_hex)
+        else:
+            b.set(qn("w:val"), "single")
+            b.set(qn("w:sz"), "4")
+            b.set(qn("w:space"), "0")
+            b.set(qn("w:color"), cor_hex)
+        tc_borders.append(b)
+    tc_pr.append(tc_borders)
 
 
 def _gerar_anexo_docx(
@@ -321,7 +462,9 @@ def _gerar_anexo_docx(
     data_br = data_alvo.strftime("%d/%m/%Y")
     qtd = len(agendamentos)
     termo = "agendamento" if qtd == 1 else "agendamentos"
-    _, _, msg_status = _avaliar_fechamento_agenda(data_alvo, agora=referencia)
+    gerado_em = referencia.strftime("%d/%m/%Y %H:%M")
+    fim_semana, completa, msg_status = _avaliar_fechamento_agenda(data_alvo, agora=referencia)
+    icone_status = "✅" if completa else ("ℹ️" if fim_semana else "⚠️")
 
     nome_arquivo = f"relatorio_adv_seguranca_{data_alvo.strftime('%d-%m-%Y')}.docx"
     buffer = io.BytesIO()
@@ -332,44 +475,97 @@ def _gerar_anexo_docx(
     section.page_width, section.page_height = section.page_height, section.page_width
     section.left_margin = Cm(1.0)
     section.right_margin = Cm(1.0)
-    section.top_margin = Cm(1.2)
-    section.bottom_margin = Cm(1.2)
+    section.top_margin = Cm(1.0)
+    section.bottom_margin = Cm(1.0)
 
-    titulo = doc.add_heading("RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS", level=1)
-    for run in titulo.runs:
-        run.font.size = Pt(13)
+    # Cabeçalho institucional (mesmo visual do card HTML)
+    tbl_hdr = doc.add_table(rows=2, cols=1)
+    tbl_hdr.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl_hdr.autofit = False
 
-    subtitulo = doc.add_paragraph(
-        f"Data: {data_br} | Total: {qtd} {termo} | "
-        f"Consultado em: {referencia.strftime('%d/%m/%Y %H:%M')} (Bahia)"
+    c_hdr = tbl_hdr.rows[0].cells[0]
+    _definir_sombreamento_celula(c_hdr, "002B7F")
+    _definir_bordas_celula(c_hdr, cor_hex="002B7F", bottom_hex="CE1126", bottom_sz="24")
+    p_t = c_hdr.paragraphs[0]
+    p_t.paragraph_format.space_before = Pt(4)
+    p_t.paragraph_format.space_after = Pt(2)
+    r_t = p_t.add_run("RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS")
+    r_t.bold = True
+    r_t.font.name = "Arial"
+    r_t.font.size = Pt(13)
+    r_t.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+
+    p_s = c_hdr.add_paragraph()
+    p_s.paragraph_format.space_before = Pt(0)
+    p_s.paragraph_format.space_after = Pt(4)
+    r_s = p_s.add_run(
+        f"Data: {data_br}   |   Total: {qtd} {termo}   |   Consultado em: {gerado_em} (Bahia)"
     )
-    for run in subtitulo.runs:
-        run.font.size = Pt(9.5)
+    r_s.font.name = "Arial"
+    r_s.font.size = Pt(9.5)
+    r_s.font.color.rgb = RGBColor(0xE5, 0xE7, 0xEB)
 
-    p_status = doc.add_paragraph(msg_status)
-    for run in p_status.runs:
-        run.font.size = Pt(9)
-        run.bold = True
+    # Faixa de alerta/status
+    bg_status = "ECFDF3" if completa else "FFF8E1"
+    fg_status = RGBColor(0x06, 0x5F, 0x46) if completa else RGBColor(0x7C, 0x4A, 0x03)
+    c_st = tbl_hdr.rows[1].cells[0]
+    _definir_sombreamento_celula(c_st, bg_status)
+    _definir_bordas_celula(c_st, cor_hex="D7E0EF")
+    p_st = c_st.paragraphs[0]
+    p_st.paragraph_format.space_before = Pt(3)
+    p_st.paragraph_format.space_after = Pt(3)
+    r_st = p_st.add_run(f"{icone_status} {msg_status}")
+    r_st.bold = True
+    r_st.font.name = "Arial"
+    r_st.font.size = Pt(8.5)
+    r_st.font.color.rgb = fg_status
 
+    # Espaçamento pequeno antes da tabela
+    p_esp = doc.add_paragraph()
+    p_esp.paragraph_format.space_before = Pt(0)
+    p_esp.paragraph_format.space_after = Pt(4)
+
+    # Tabela de dados idêntica à visualização
     tabela = doc.add_table(rows=1, cols=len(df.columns))
-    tabela.style = "Table Grid"
     tabela.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tabela.autofit = False
+
+    colunas_centralizadas = {"ORDEM", "PAVILHÃO", "CELA", "DATA CADASTRO"}
+    larguras_cm = [Cm(1.4), Cm(5.6), Cm(5.6), Cm(6.0), Cm(2.3), Cm(1.8), Cm(3.5)]
 
     hdr_cells = tabela.rows[0].cells
     for idx, col_name in enumerate(df.columns):
-        hdr_cells[idx].text = str(col_name)
-        for p in hdr_cells[idx].paragraphs:
-            for r in p.runs:
-                r.bold = True
-                r.font.size = Pt(8.5)
+        cell = hdr_cells[idx]
+        cell.width = larguras_cm[idx]
+        _definir_sombreamento_celula(cell, "EEF3FB")
+        _definir_bordas_celula(cell, cor_hex="D7E0EF")
+        p = cell.paragraphs[0]
+        p.alignment = 1 if col_name in colunas_centralizadas else 0
+        p.paragraph_format.space_before = Pt(3)
+        p.paragraph_format.space_after = Pt(3)
+        r = p.add_run(str(col_name))
+        r.bold = True
+        r.font.name = "Arial"
+        r.font.size = Pt(8.5)
+        r.font.color.rgb = RGBColor(0x00, 0x2B, 0x7F)
 
-    for _, row in df.iterrows():
+    for row_idx, (_, row) in enumerate(df.iterrows(), start=1):
+        bg = "F8FAFD" if row_idx % 2 == 0 else "FFFFFF"
         row_cells = tabela.add_row().cells
         for idx, col_name in enumerate(df.columns):
-            row_cells[idx].text = str(row[col_name])
-            for p in row_cells[idx].paragraphs:
-                for r in p.runs:
-                    r.font.size = Pt(8)
+            cell = row_cells[idx]
+            cell.width = larguras_cm[idx]
+            _definir_sombreamento_celula(cell, bg)
+            _definir_bordas_celula(cell, cor_hex="D7E0EF")
+            p = cell.paragraphs[0]
+            p.alignment = 1 if col_name in colunas_centralizadas else 0
+            p.paragraph_format.space_before = Pt(2)
+            p.paragraph_format.space_after = Pt(2)
+            r = p.add_run(str(row[col_name]))
+            r.bold = col_name == "ORDEM"
+            r.font.name = "Arial"
+            r.font.size = Pt(8)
+            r.font.color.rgb = RGBColor(0x1F, 0x29, 0x37)
 
     doc.save(buffer)
     buffer.seek(0)
