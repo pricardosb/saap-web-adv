@@ -11,7 +11,6 @@ from supabase import create_client, Client
 
 UNIDADE_PADRAO = "CPFS"
 TEMPO_LIMITE_SEGUNDOS = 300
-SENHA_SEGURANCA = "Cpfs*2027"
 PAGINAS_VALIDAS = {
     "menu",
     "cadastrar_acesso",
@@ -217,11 +216,20 @@ def _limpar_sessao_local() -> None:
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
 
 
-def _senha_seguranca_confere(senha_digitada: str) -> bool:
-    return hmac.compare_digest(
+def _senha_seguranca_confere(senha_digitada: str) -> tuple[bool, str | None]:
+    try:
+        senha_configurada = str(st.secrets.get("SENHA_SEGURANCA", "")).strip()
+    except Exception:
+        return False, "❌ Não foi possível ler a senha de Segurança em st.secrets."
+
+    if not senha_configurada:
+        return False, "❌ SENHA_SEGURANCA não configurada no st.secrets."
+
+    confere = hmac.compare_digest(
         senha_digitada.encode("utf-8"),
-        SENHA_SEGURANCA.encode("utf-8"),
+        senha_configurada.encode("utf-8"),
     )
+    return confere, None
 
 
 def realizar_navegacao(destino: str) -> None:
@@ -608,27 +616,32 @@ if not st.session_state.get("pagina_fechada") and st.session_state["pagina"] != 
                     "⚠️ Digite a senha para acessar a área de Segurança."
                 )
                 st.rerun()
-            elif _senha_seguranca_confere(senha_digitada):
-                st.session_state["seguranca_autenticado"] = True
-                st.session_state["footer_seguranca_aberto"] = False
-                st.session_state.pop("erro_senha_seguranca", None)
-                _registrar_log_app(
-                    acao="ACESSO_SEGURANCA_SUCESSO",
-                    usuario_dict=st.session_state.get("usuario_logado"),
-                    info_atual={"origem": "RODAPE"},
-                    detalhe="Acesso à área de Segurança autorizado por senha fixa",
-                )
-                realizar_navegacao("seguranca")
             else:
-                st.session_state["erro_senha_seguranca"] = "❌ Senha incorreta. Acesso exclusivo da Segurança."
-                _registrar_log_app(
-                    acao="ACESSO_SEGURANCA_FALHA",
-                    usuario_dict=st.session_state.get("usuario_logado"),
-                    resultado="FALHA",
-                    info_atual={"origem": "RODAPE"},
-                    detalhe="Tentativa de acesso à área de Segurança com senha incorreta",
-                )
-                st.rerun()
+                senha_ok, erro_config = _senha_seguranca_confere(senha_digitada)
+                if erro_config:
+                    st.session_state["erro_senha_seguranca"] = erro_config
+                    st.rerun()
+                elif senha_ok:
+                    st.session_state["seguranca_autenticado"] = True
+                    st.session_state["footer_seguranca_aberto"] = False
+                    st.session_state.pop("erro_senha_seguranca", None)
+                    _registrar_log_app(
+                        acao="ACESSO_SEGURANCA_SUCESSO",
+                        usuario_dict=st.session_state.get("usuario_logado"),
+                        info_atual={"origem": "RODAPE"},
+                        detalhe="Acesso à área de Segurança autorizado por senha do st.secrets",
+                    )
+                    realizar_navegacao("seguranca")
+                else:
+                    st.session_state["erro_senha_seguranca"] = "❌ Senha incorreta. Acesso exclusivo da Segurança."
+                    _registrar_log_app(
+                        acao="ACESSO_SEGURANCA_FALHA",
+                        usuario_dict=st.session_state.get("usuario_logado"),
+                        resultado="FALHA",
+                        info_atual={"origem": "RODAPE"},
+                        detalhe="Tentativa de acesso à área de Segurança com senha incorreta",
+                    )
+                    st.rerun()
 
         erro_seg = st.session_state.get("erro_senha_seguranca")
         if erro_seg:

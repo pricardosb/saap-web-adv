@@ -10,6 +10,10 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr
 import bcrypt
+try:
+    from cryptography.fernet import Fernet
+except ImportError:
+    Fernet = None
 import streamlit as st
 from supabase import Client
 
