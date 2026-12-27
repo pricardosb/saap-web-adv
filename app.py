@@ -407,7 +407,6 @@ if st.session_state["pagina"] not in PAGINAS_VALIDAS:
 
 # --- TELA DE SAÍDA (FECHAR PÁGINA) ---
 if st.session_state.get("pagina_fechada"):
-    _tentar_fechar_aba()
     _, col_msg, _ = st.columns([1, 2, 1])
     with col_msg:
         st.markdown(
@@ -426,6 +425,7 @@ if st.session_state.get("pagina_fechada"):
         )
         st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
         if st.button("↩️ Voltar ao Portal", key="btn_reabrir_portal", width="stretch"):
+            _limpar_sessao_local()
             realizar_navegacao("menu")
 
 # --- TELA PRINCIPAL (MENU) ---
