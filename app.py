@@ -1,4 +1,5 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
+import hmac
 import inspect
 import sys
 import time
@@ -10,6 +11,7 @@ from supabase import create_client, Client
 
 UNIDADE_PADRAO = "CPFS"
 TEMPO_LIMITE_SEGUNDOS = 300
+SENHA_SEGURANCA = "Cpfs*2027"
 PAGINAS_VALIDAS = {
     "menu",
     "cadastrar_acesso",
@@ -20,6 +22,7 @@ PAGINAS_VALIDAS = {
     "agenda_adv",
     "login_adv",
     "lgpd",
+    "seguranca",
 }
 
 st.set_page_config(page_title="ADVOGADOS | Agendamento | Versão 1.0", layout="wide")
@@ -58,6 +61,7 @@ acesso_EXCLUSAO_ADV = _carregar_rotina("acesso_EXCLUSAO_ADV")
 acesso_ESQUECI_ADV = _carregar_rotina("acesso_ESQUECI_ADV")
 acesso_LOGIN_ADV = _carregar_rotina("acesso_LOGIN_ADV")
 acesso_AGENDA_ADV = _carregar_rotina("acesso_AGENDA_ADV")
+acesso_SEGURANCA = _carregar_rotina("acesso_SEGURANCA")
 LGPD_MOD = _carregar_rotina("LGPD")
 
 
@@ -70,6 +74,10 @@ if "usuario_logado" not in st.session_state:
     st.session_state["usuario_logado"] = None
 if "pagina_fechada" not in st.session_state:
     st.session_state["pagina_fechada"] = False
+if "footer_seguranca_aberto" not in st.session_state:
+    st.session_state["footer_seguranca_aberto"] = False
+if "seguranca_autenticado" not in st.session_state:
+    st.session_state["seguranca_autenticado"] = False
 st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
 
 
@@ -78,9 +86,14 @@ nav_raw = str(st.query_params.get("nav", "")).strip().lower()
 nav_alvo = ""
 if nav_raw:
     if nav_raw in PAGINAS_VALIDAS:
-        nav_alvo = nav_raw
-        st.session_state["pagina"] = nav_alvo
-        st.session_state["pagina_fechada"] = False
+        if nav_raw == "seguranca" and not st.session_state.get("seguranca_autenticado"):
+            st.session_state["pagina"] = "menu"
+            st.session_state["footer_seguranca_aberto"] = True
+            st.query_params.clear()
+        else:
+            nav_alvo = nav_raw
+            st.session_state["pagina"] = nav_alvo
+            st.session_state["pagina_fechada"] = False
     else:
         st.session_state["pagina"] = "menu"
         st.query_params.clear()
@@ -164,6 +177,8 @@ def _registrar_log_app(
 
 def _limpar_sessao_local() -> None:
     st.session_state["usuario_logado"] = None
+    st.session_state["seguranca_autenticado"] = False
+    st.session_state["footer_seguranca_aberto"] = False
     for chave in (
         "ultimo_agendamento",
         "agenda_data_exibida",
@@ -178,13 +193,27 @@ def _limpar_sessao_local() -> None:
         "ultimo_token_redefinido",
         "ativacao_concluida",
         "ultimo_token_ativado",
+        "erro_senha_seguranca",
     ):
         st.session_state.pop(chave, None)
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
 
 
+def _senha_seguranca_confere(senha_digitada: str) -> bool:
+    return hmac.compare_digest(
+        senha_digitada.encode("utf-8"),
+        SENHA_SEGURANCA.encode("utf-8"),
+    )
+
+
 def realizar_navegacao(destino: str) -> None:
-    st.session_state["pagina"] = destino if destino in PAGINAS_VALIDAS else "menu"
+    destino_final = destino if destino in PAGINAS_VALIDAS else "menu"
+    if st.session_state.get("pagina") == "seguranca" and destino_final != "seguranca":
+        st.session_state["seguranca_autenticado"] = False
+    if destino_final != "seguranca":
+        st.session_state["footer_seguranca_aberto"] = False
+        st.session_state.pop("erro_senha_seguranca", None)
+    st.session_state["pagina"] = destino_final
     st.session_state["pagina_fechada"] = False
     st.session_state["ultimo_acesso"] = time.time()
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
@@ -317,7 +346,10 @@ _carregar_css()
 
 # --- VERIFICAÇÃO DE INATIVIDADE (5 MINUTOS) ---
 tempo_inativo = time.time() - float(st.session_state["ultimo_acesso"])
-if tempo_inativo > TEMPO_LIMITE_SEGUNDOS and st.session_state["usuario_logado"] is not None:
+if tempo_inativo > TEMPO_LIMITE_SEGUNDOS and (
+    st.session_state["usuario_logado"] is not None
+    or st.session_state.get("seguranca_autenticado")
+):
     usuario_ant = st.session_state.get("usuario_logado")
     if isinstance(usuario_ant, dict):
         _registrar_log_app(
@@ -493,3 +525,92 @@ else:
             "Política de Privacidade (LGPD) indisponível no momento.",
             exige_supabase=False,
         )
+
+    elif pagina_atual == "seguranca":
+        if not st.session_state.get("seguranca_autenticado"):
+            st.session_state["footer_seguranca_aberto"] = True
+            st.session_state["pagina"] = "menu"
+            st.rerun()
+        else:
+            _executar_rotina(
+                acesso_SEGURANCA,
+                ("render_seguranca", "render_painel_seguranca", "render"),
+                "Módulo de Segurança indisponível no momento.",
+            )
+
+
+# --- RODAPÉ DA PÁGINA ---
+if not st.session_state.get("pagina_fechada") and st.session_state["pagina"] != "seguranca":
+    st.markdown("<div class='saap-footer-marker' style='margin-top: 3rem;'></div>", unsafe_allow_html=True)
+    st.divider()
+
+    if not st.session_state.get("footer_seguranca_aberto"):
+        _, col_seguranca, _ = st.columns([5, 2, 5], vertical_alignment="center")
+        with col_seguranca:
+            if st.button("🔐 Segurança", key="footer_btn_seguranca", width="stretch"):
+                st.session_state["footer_seguranca_aberto"] = True
+                st.session_state.pop("erro_senha_seguranca", None)
+                st.rerun()
+    else:
+        col_seg_btn, col_seg_form = st.columns([2.2, 7.8], vertical_alignment="bottom")
+        with col_seg_btn:
+            if st.button("🔐 Segurança", key="footer_btn_seguranca", width="stretch"):
+                st.session_state["footer_seguranca_aberto"] = False
+                st.session_state.pop("erro_senha_seguranca", None)
+                st.rerun()
+        with col_seg_form:
+            with st.form("form_senha_seguranca", clear_on_submit=True, border=False):
+                col_senha, col_entrar, col_fechar = st.columns(
+                    [5.6, 1.5, 1.3],
+                    vertical_alignment="bottom",
+                )
+                with col_senha:
+                    senha_digitada = st.text_input(
+                        "USO EXCLUSIVO DA SEGURANÇA!!! Digite a senha",
+                        type="password",
+                        placeholder="Digite a senha",
+                        key="input_senha_seguranca",
+                    )
+                with col_entrar:
+                    enviou_senha = st.form_submit_button("Entrar", width="stretch")
+                with col_fechar:
+                    fechou_campo = st.form_submit_button("Fechar", width="stretch")
+
+        if fechou_campo:
+            st.session_state["footer_seguranca_aberto"] = False
+            st.session_state.pop("erro_senha_seguranca", None)
+            st.rerun()
+        elif enviou_senha:
+            if not senha_digitada:
+                st.session_state["erro_senha_seguranca"] = (
+                    "⚠️ Digite a senha para acessar a área de Segurança."
+                )
+                st.rerun()
+            elif _senha_seguranca_confere(senha_digitada):
+                st.session_state["seguranca_autenticado"] = True
+                st.session_state["footer_seguranca_aberto"] = False
+                st.session_state.pop("erro_senha_seguranca", None)
+                _registrar_log_app(
+                    acao="ACESSO_SEGURANCA_SUCESSO",
+                    usuario_dict=st.session_state.get("usuario_logado"),
+                    info_atual={"origem": "RODAPE"},
+                    detalhe="Acesso à área de Segurança autorizado por senha fixa",
+                )
+                realizar_navegacao("seguranca")
+            else:
+                st.session_state["erro_senha_seguranca"] = "❌ Senha incorreta. Acesso exclusivo da Segurança."
+                _registrar_log_app(
+                    acao="ACESSO_SEGURANCA_FALHA",
+                    usuario_dict=st.session_state.get("usuario_logado"),
+                    resultado="FALHA",
+                    info_atual={"origem": "RODAPE"},
+                    detalhe="Tentativa de acesso à área de Segurança com senha incorreta",
+                )
+                st.rerun()
+
+        erro_seg = st.session_state.get("erro_senha_seguranca")
+        if erro_seg:
+            if erro_seg.startswith("⚠️"):
+                st.warning(erro_seg)
+            else:
+                st.error(erro_seg)
