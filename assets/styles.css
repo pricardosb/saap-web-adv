@@ -225,3 +225,197 @@ div.element-container:has(.btn-voltar-fixo) + div.element-container button:hover
     color: #FFFFFF !important;
     transform: scale(1.05) !important;
 }
+
+/* --- RODAPÉ: FORMULÁRIO DE SENHA DA SEGURANÇA --- */
+div.element-container:has(.saap-footer-form-marker),
+[data-testid="stElementContainer"]:has(.saap-footer-form-marker) {
+    display: none !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) > [data-testid="stVerticalBlock"],
+[data-testid="stColumn"]:has(.saap-footer-form-marker) > div > [data-testid="stVerticalBlock"],
+[data-testid="column"]:has(.saap-footer-form-marker) > [data-testid="stVerticalBlock"],
+[data-testid="column"]:has(.saap-footer-form-marker) > div > [data-testid="stVerticalBlock"] {
+    gap: 0 !important;
+    margin: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stForm"],
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stForm"] {
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stForm"] > div,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stForm"] [data-testid="stVerticalBlock"],
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stForm"] > div,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stForm"] [data-testid="stVerticalBlock"] {
+    gap: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stTextInput"],
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stTextInput"] {
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stTextInput"] label,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stTextInput"] label {
+    min-height: 0 !important;
+    margin: 0 0 4px 0 !important;
+    padding: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stTextInput"] label p,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stTextInput"] label p {
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
+    color: #CE1126 !important;
+    margin: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div[data-baseweb="input"],
+[data-testid="column"]:has(.saap-footer-form-marker) div[data-baseweb="input"] {
+    box-sizing: border-box !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    max-height: 56px !important;
+    border-radius: 8px !important;
+    border: 2px solid #CE1126 !important;
+    background-color: #FFFFFF !important;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08) !important;
+    transition: border-color 0.25s ease-in-out, box-shadow 0.25s ease-in-out !important;
+    display: flex !important;
+    align-items: center !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div[data-baseweb="input"]:focus-within,
+[data-testid="column"]:has(.saap-footer-form-marker) div[data-baseweb="input"]:focus-within {
+    border-color: #002B7F !important;
+    box-shadow: 0 0 0 3px rgba(0, 43, 127, 0.25), 0 4px 10px rgba(0, 0, 0, 0.12) !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div[data-baseweb="base-input"],
+[data-testid="column"]:has(.saap-footer-form-marker) div[data-baseweb="base-input"] {
+    height: 100% !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div[data-baseweb="input"] input,
+[data-testid="column"]:has(.saap-footer-form-marker) div[data-baseweb="input"] input {
+    height: 100% !important;
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    color: #002B7F !important;
+    background: transparent !important;
+    border: none !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="InputInstructions"],
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="InputInstructions"] {
+    display: none !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div.stFormSubmitButton,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"],
+[data-testid="column"]:has(.saap-footer-form-marker) div.stFormSubmitButton,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button,
+[data-testid="column"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button {
+    box-sizing: border-box !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    max-height: 56px !important;
+    margin: 0 !important;
+    padding: 0 0.75rem !important;
+    border-radius: 8px !important;
+    border: 2px solid #CE1126 !important;
+    background-color: #FFFFFF !important;
+    color: #CE1126 !important;
+    font-weight: 700 !important;
+    font-size: 16px !important;
+    line-height: 1.2 !important;
+    letter-spacing: 0.3px !important;
+    text-align: center !important;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08) !important;
+    transition: all 0.25s ease-in-out !important;
+    outline: none !important;
+    cursor: pointer !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button p,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button span,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button p,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button span,
+[data-testid="column"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button p,
+[data-testid="column"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button span,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button p,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button span {
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 16px !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
+    color: inherit !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button:hover,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button:hover,
+[data-testid="column"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button:hover,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button:hover {
+    background-color: #002B7F !important;
+    border-color: #002B7F !important;
+    color: #FFFFFF !important;
+    transform: translateY(-2px) !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button:focus,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button:focus,
+[data-testid="column"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button:focus,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button:focus {
+    outline: none !important;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12) !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button:focus-visible,
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button:focus-visible,
+[data-testid="column"]:has(.saap-footer-form-marker) div.stFormSubmitButton > button:focus-visible,
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stFormSubmitButton"] > button:focus-visible {
+    outline: none !important;
+    box-shadow: 0 0 0 3px rgba(0, 43, 127, 0.25), 0 4px 10px rgba(0, 0, 0, 0.12) !important;
+}
+
+[data-testid="stColumn"]:has(.saap-footer-form-marker) [data-testid="stHorizontalBlock"],
+[data-testid="column"]:has(.saap-footer-form-marker) [data-testid="stHorizontalBlock"] {
+    align-items: flex-end !important;
+}
+
+@media (max-width: 768px) {
+    [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button,
+    [data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button {
+        padding: 0 1rem !important;
+    }
+}

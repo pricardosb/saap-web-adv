@@ -545,23 +545,26 @@ if not st.session_state.get("pagina_fechada") and st.session_state["pagina"] != 
     st.divider()
 
     if not st.session_state.get("footer_seguranca_aberto"):
-        _, col_seguranca, _ = st.columns([5, 2, 5], vertical_alignment="center")
+        _, col_seguranca, _ = st.columns([2.5, 2, 2.5], vertical_alignment="center")
         with col_seguranca:
-            if st.button("🔐 Segurança", key="footer_btn_seguranca", width="stretch"):
+            st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
+            if st.button("SEGURANÇA", key="footer_btn_seguranca", width="stretch"):
                 st.session_state["footer_seguranca_aberto"] = True
                 st.session_state.pop("erro_senha_seguranca", None)
                 st.rerun()
     else:
-        col_seg_btn, col_seg_form = st.columns([2.2, 7.8], vertical_alignment="bottom")
+        _, col_seg_btn, col_seg_form, _ = st.columns([0.5, 2, 4, 0.5], vertical_alignment="bottom")
         with col_seg_btn:
-            if st.button("🔐 Segurança", key="footer_btn_seguranca", width="stretch"):
+            st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
+            if st.button("SEGURANÇA", key="footer_btn_seguranca", width="stretch"):
                 st.session_state["footer_seguranca_aberto"] = False
                 st.session_state.pop("erro_senha_seguranca", None)
                 st.rerun()
         with col_seg_form:
+            st.markdown('<div class="saap-footer-form-marker"></div>', unsafe_allow_html=True)
             with st.form("form_senha_seguranca", clear_on_submit=True, border=False):
                 col_senha, col_entrar, col_fechar = st.columns(
-                    [5.6, 1.5, 1.3],
+                    [4.8, 1.6, 1.6],
                     vertical_alignment="bottom",
                 )
                 with col_senha:
@@ -572,9 +575,9 @@ if not st.session_state.get("pagina_fechada") and st.session_state["pagina"] != 
                         key="input_senha_seguranca",
                     )
                 with col_entrar:
-                    enviou_senha = st.form_submit_button("Entrar", width="stretch")
+                    enviou_senha = st.form_submit_button("ENTRAR", width="stretch")
                 with col_fechar:
-                    fechou_campo = st.form_submit_button("Fechar", width="stretch")
+                    fechou_campo = st.form_submit_button("FECHAR", width="stretch")
 
         if fechou_campo:
             st.session_state["footer_seguranca_aberto"] = False
@@ -610,7 +613,9 @@ if not st.session_state.get("pagina_fechada") and st.session_state["pagina"] != 
 
         erro_seg = st.session_state.get("erro_senha_seguranca")
         if erro_seg:
-            if erro_seg.startswith("⚠️"):
-                st.warning(erro_seg)
-            else:
-                st.error(erro_seg)
+            _, col_erro_seg, _ = st.columns([0.5, 6, 0.5])
+            with col_erro_seg:
+                if erro_seg.startswith("⚠️"):
+                    st.warning(erro_seg)
+                else:
+                    st.error(erro_seg)
