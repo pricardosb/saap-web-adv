@@ -541,10 +541,18 @@ def _enviar_email_relatorio(
     email_destino: str,
     data_alvo: date,
     agendamentos: list[dict],
-    formato_anexo: str,
-) -> tuple[bool, str | None, str | None]:
+    incluir_xlsx: bool,
+    incluir_docx: bool,
+) -> tuple[bool, str | None, list[str]]:
     if not validar_email(email_destino):
-        return False, "Endereço de e-mail de destino inválido.", None
+        return False, "Endereço de e-mail de destino inválido.", []
+
+    if not incluir_xlsx and not incluir_docx:
+        return (
+            False,
+            "Selecione pelo menos um tipo de arquivo (.xlsx ou .docx) para enviar o e-mail.",
+            [],
+        )
 
     try:
         usuario_smtp = str(st.secrets.get("GMAIL_USER", "")).strip()
@@ -552,21 +560,16 @@ def _enviar_email_relatorio(
         senha_smtp = re.sub(r"\s+", "", senha_smtp_raw)
     except Exception as exc:
         print(f"[ERRO LEITURA SECRETS SMTP SEGURANCA] {exc}")
-        return False, "Não foi possível ler as credenciais SMTP em st.secrets.", None
+        return False, "Não foi possível ler as credenciais SMTP em st.secrets.", []
 
     if not usuario_smtp or not senha_smtp:
         return (
             False,
             "Credenciais SMTP não configuradas ou vazias no st.secrets (GMAIL_USER / GMAIL_APP_PASSWORD).",
-            None,
+            [],
         )
 
     assunto, corpo_texto, corpo_html = _montar_conteudo_relatorio(data_alvo, agendamentos)
-
-    if formato_anexo == "Excel (.xlsx)":
-        anexo_bytes, nome_anexo, maintype, subtype = _gerar_anexo_excel(data_alvo, agendamentos)
-    else:
-        anexo_bytes, nome_anexo, maintype, subtype = _gerar_anexo_docx(data_alvo, agendamentos)
 
     msg = EmailMessage()
     msg["From"] = formataddr(("SAAP - Segurança CPFS", usuario_smtp))
@@ -574,12 +577,27 @@ def _enviar_email_relatorio(
     msg["Subject"] = assunto
     msg.set_content(corpo_texto)
     msg.add_alternative(corpo_html, subtype="html")
-    msg.add_attachment(
-        anexo_bytes,
-        maintype=maintype,
-        subtype=subtype,
-        filename=nome_anexo,
-    )
+
+    nomes_anexos: list[str] = []
+    if incluir_xlsx:
+        anexo_bytes, nome_anexo, maintype, subtype = _gerar_anexo_excel(data_alvo, agendamentos)
+        msg.add_attachment(
+            anexo_bytes,
+            maintype=maintype,
+            subtype=subtype,
+            filename=nome_anexo,
+        )
+        nomes_anexos.append(nome_anexo)
+
+    if incluir_docx:
+        anexo_bytes, nome_anexo, maintype, subtype = _gerar_anexo_docx(data_alvo, agendamentos)
+        msg.add_attachment(
+            anexo_bytes,
+            maintype=maintype,
+            subtype=subtype,
+            filename=nome_anexo,
+        )
+        nomes_anexos.append(nome_anexo)
 
     try:
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
@@ -588,17 +606,17 @@ def _enviar_email_relatorio(
             server.ehlo()
             server.login(usuario_smtp, senha_smtp)
             server.send_message(msg)
-        return True, None, nome_anexo
+        return True, None, nomes_anexos
     except smtplib.SMTPAuthenticationError as exc:
         print(f"[ERRO SMTP AUTH SEGURANCA] {exc}")
         return (
             False,
             "Falha de autenticação no servidor de e-mail (verifique GMAIL_USER e GMAIL_APP_PASSWORD).",
-            None,
+            [],
         )
     except Exception as exc:
         print(f"[ERRO SMTP ENVIO RELATORIO SEGURANCA] {exc}")
-        return False, "Falha ao conectar ou enviar pelo servidor de e-mail.", None
+        return False, "Falha ao conectar ou enviar pelo servidor de e-mail.", []
 
 
 def render_seguranca_adv(supabase_client: Client | None = None) -> None:
@@ -629,11 +647,10 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
 
     with col_email:
         st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
-        if st.button("ENVIAR POR EMAIL", key="seg_adv_btn_email", width="stretch"):
+        if st.button("ENVIAR POR E-MAIL", key="seg_adv_btn_email", width="stretch"):
             novo_estado = not st.session_state.get("seg_adv_email_form_aberto", False)
             st.session_state["seg_adv_email_form_aberto"] = novo_estado
             st.session_state["seg_adv_msg_imprimir"] = False
-            st.session_state["seg_adv_aguardando_formato"] = False
             st.session_state.pop("seg_adv_feedback_email", None)
             if novo_estado:
                 st.session_state["seg_adv_scroll_target"] = "ancora_form_email_seg"
@@ -648,7 +665,6 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
         if st.button("IMPRIMIR", key="seg_adv_btn_imprimir", width="stretch"):
             st.session_state["seg_adv_msg_imprimir"] = True
             st.session_state["seg_adv_email_form_aberto"] = False
-            st.session_state["seg_adv_aguardando_formato"] = False
             st.session_state["seg_adv_visualizar_ativo"] = False
             st.session_state.pop("seg_adv_visualizar_data", None)
             st.session_state.pop("seg_adv_logar_visualizacao", None)
@@ -703,6 +719,13 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                         key="seg_adv_email_destino",
                     )
 
+                st.markdown("**Formato do arquivo a ser enviado por e-mail (selecione um ou ambos):**")
+                col_xlsx, col_docx = st.columns([1, 1])
+                with col_xlsx:
+                    incluir_xlsx = st.checkbox("Excel (.xlsx)", value=False, key="seg_adv_chk_xlsx")
+                with col_docx:
+                    incluir_docx = st.checkbox("Word (.docx)", value=False, key="seg_adv_chk_docx")
+
                 col_enviar, col_visualizar = st.columns([1, 1])
                 with col_enviar:
                     enviou = st.form_submit_button("ENVIAR RELATÓRIO", width="stretch")
@@ -713,141 +736,109 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                 st.session_state["seg_adv_visualizar_ativo"] = True
                 st.session_state["seg_adv_visualizar_data"] = data_relatorio.isoformat()
                 st.session_state["seg_adv_logar_visualizacao"] = True
-                st.session_state["seg_adv_aguardando_formato"] = False
                 st.session_state["seg_adv_scroll_target"] = "ancora_visualizacao_seg"
                 st.session_state.pop("seg_adv_feedback_email", None)
                 st.rerun()
             elif enviou:
-                st.session_state["seg_adv_aguardando_formato"] = True
-                st.session_state["seg_adv_data_envio_iso"] = data_relatorio.isoformat()
-                st.session_state["seg_adv_scroll_target"] = "ancora_formato_seg"
-                st.session_state.pop("seg_adv_feedback_email", None)
-                st.rerun()
+                email_limpo = EMAIL_DESTINO_FIXO
+                data_br = data_relatorio.strftime("%d/%m/%Y")
+                formatos_sel = []
+                if incluir_xlsx:
+                    formatos_sel.append("Excel (.xlsx)")
+                if incluir_docx:
+                    formatos_sel.append("Word (.docx)")
 
-            if st.session_state.get("seg_adv_aguardando_formato"):
-                data_envio_iso = st.session_state.get("seg_adv_data_envio_iso")
-                try:
-                    data_envio = date.fromisoformat(str(data_envio_iso)) if data_envio_iso else data_relatorio
-                except Exception:
-                    data_envio = data_relatorio
-                data_envio_br = data_envio.strftime("%d/%m/%Y")
-
-                st.markdown("<div id='ancora_formato_seg' style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
-                with st.container(border=True):
-                    st.markdown(f"**Selecione o tipo de arquivo para anexar ao e-mail ({data_envio_br}):**")
-                    formato_escolhido = st.radio(
-                        "Formato do anexo",
-                        options=["Excel (.xlsx)", "Word (.docx)"],
-                        horizontal=True,
-                        key="seg_adv_formato_anexo",
-                        label_visibility="collapsed",
+                if not incluir_xlsx and not incluir_docx:
+                    st.session_state["seg_adv_feedback_email"] = (
+                        "warning",
+                        "⚠️ Selecione pelo menos um tipo de arquivo (**.xlsx**, **.docx** ou **ambos**) para enviar o e-mail.",
                     )
-                    col_conf, col_canc = st.columns([1, 1])
-                    with col_conf:
-                        confirmar_envio = st.button(
-                            "CONFIRMAR E ENVIAR",
-                            key="seg_adv_btn_confirmar_envio",
-                            type="primary",
-                            width="stretch",
-                        )
-                    with col_canc:
-                        cancelar_envio = st.button(
-                            "CANCELAR",
-                            key="seg_adv_btn_cancelar_envio",
-                            width="stretch",
-                        )
-
-                if cancelar_envio:
-                    st.session_state["seg_adv_aguardando_formato"] = False
                     st.rerun()
-
-                if confirmar_envio:
-                    email_limpo = EMAIL_DESTINO_FIXO
+                elif supabase is None:
+                    st.session_state["seg_adv_feedback_email"] = (
+                        "error",
+                        "❌ Conexão com o Supabase indisponível no momento.",
+                    )
+                    st.rerun()
+                else:
                     if st.session_state.get("seg_adv_visualizar_ativo"):
-                        st.session_state["seg_adv_visualizar_data"] = data_envio.isoformat()
+                        st.session_state["seg_adv_visualizar_data"] = data_relatorio.isoformat()
 
-                    if supabase is None:
+                    agendamentos, erro_consulta = _buscar_agendamentos_por_data(
+                        supabase,
+                        data_relatorio,
+                    )
+                    if erro_consulta:
+                        _registrar_evento_log(
+                            supabase,
+                            acao="RELATORIO_SEGURANCA_EMAIL_FALHA",
+                            resultado="FALHA",
+                            info_atual={
+                                "data_agenda": data_relatorio.isoformat(),
+                                "etapa": "CONSULTA_DB",
+                                "formatos": formatos_sel,
+                            },
+                            detalhe=erro_consulta,
+                        )
                         st.session_state["seg_adv_feedback_email"] = (
                             "error",
-                            "❌ Conexão com o Supabase indisponível no momento.",
+                            f"❌ {erro_consulta}",
                         )
-                        st.session_state["seg_adv_aguardando_formato"] = False
-                        st.rerun()
+                    elif not agendamentos:
+                        st.session_state["seg_adv_feedback_email"] = (
+                            "info",
+                            f"ℹ️ Nenhum agendamento encontrado para **{data_br}**.",
+                        )
                     else:
-                        agendamentos, erro_consulta = _buscar_agendamentos_por_data(
-                            supabase,
-                            data_envio,
+                        ok_envio, erro_envio, nomes_anexos = _enviar_email_relatorio(
+                            email_destino=email_limpo,
+                            data_alvo=data_relatorio,
+                            agendamentos=agendamentos,
+                            incluir_xlsx=incluir_xlsx,
+                            incluir_docx=incluir_docx,
                         )
-                        if erro_consulta:
+                        qtd = len(agendamentos)
+                        termo = "agendamento" if qtd == 1 else "agendamentos"
+                        anexos_txt = ", ".join(nomes_anexos)
+                        _, lista_completa, _ = _avaliar_fechamento_agenda(data_relatorio)
+                        if ok_envio:
+                            _registrar_evento_log(
+                                supabase,
+                                acao="RELATORIO_SEGURANCA_EMAIL_SUCESSO",
+                                resultado="SUCESSO",
+                                info_atual={
+                                    "data_agenda": data_relatorio.isoformat(),
+                                    "quantidade": qtd,
+                                    "email_destino": email_limpo,
+                                    "lista_completa": lista_completa,
+                                    "formatos": formatos_sel,
+                                    "anexos": nomes_anexos,
+                                },
+                                detalhe=f"Relatório com {qtd} {termo} enviado por e-mail com anexo(s): {anexos_txt}",
+                            )
+                            st.session_state["seg_adv_feedback_email"] = (
+                                "success",
+                                f"✅ Relatório de **{data_br}** ({qtd} {termo}) enviado para **{email_limpo}** com o(s) anexo(s): **{anexos_txt}**.",
+                            )
+                        else:
                             _registrar_evento_log(
                                 supabase,
                                 acao="RELATORIO_SEGURANCA_EMAIL_FALHA",
                                 resultado="FALHA",
                                 info_atual={
-                                    "data_agenda": data_envio.isoformat(),
-                                    "etapa": "CONSULTA_DB",
-                                    "formato": formato_escolhido,
+                                    "data_agenda": data_relatorio.isoformat(),
+                                    "quantidade": qtd,
+                                    "email_destino": email_limpo,
+                                    "lista_completa": lista_completa,
+                                    "formatos": formatos_sel,
                                 },
-                                detalhe=erro_consulta,
+                                detalhe=erro_envio,
                             )
                             st.session_state["seg_adv_feedback_email"] = (
                                 "error",
-                                f"❌ {erro_consulta}",
+                                f"❌ {erro_envio}",
                             )
-                        elif not agendamentos:
-                            st.session_state["seg_adv_feedback_email"] = (
-                                "info",
-                                f"ℹ️ Nenhum agendamento encontrado para **{data_envio_br}**.",
-                            )
-                        else:
-                            ok_envio, erro_envio, nome_anexo = _enviar_email_relatorio(
-                                email_destino=email_limpo,
-                                data_alvo=data_envio,
-                                agendamentos=agendamentos,
-                                formato_anexo=formato_escolhido,
-                            )
-                            qtd = len(agendamentos)
-                            termo = "agendamento" if qtd == 1 else "agendamentos"
-                            _, lista_completa, _ = _avaliar_fechamento_agenda(data_envio)
-                            if ok_envio:
-                                _registrar_evento_log(
-                                    supabase,
-                                    acao="RELATORIO_SEGURANCA_EMAIL_SUCESSO",
-                                    resultado="SUCESSO",
-                                    info_atual={
-                                        "data_agenda": data_envio.isoformat(),
-                                        "quantidade": qtd,
-                                        "email_destino": email_limpo,
-                                        "lista_completa": lista_completa,
-                                        "formato": formato_escolhido,
-                                        "anexo": nome_anexo,
-                                    },
-                                    detalhe=f"Relatório com {qtd} {termo} enviado por e-mail com anexo {nome_anexo}",
-                                )
-                                st.session_state["seg_adv_feedback_email"] = (
-                                    "success",
-                                    f"✅ Relatório de **{data_envio_br}** ({qtd} {termo}) enviado para **{email_limpo}** com o anexo **{nome_anexo}**.",
-                                )
-                            else:
-                                _registrar_evento_log(
-                                    supabase,
-                                    acao="RELATORIO_SEGURANCA_EMAIL_FALHA",
-                                    resultado="FALHA",
-                                    info_atual={
-                                        "data_agenda": data_envio.isoformat(),
-                                        "quantidade": qtd,
-                                        "email_destino": email_limpo,
-                                        "lista_completa": lista_completa,
-                                        "formato": formato_escolhido,
-                                    },
-                                    detalhe=erro_envio,
-                                )
-                                st.session_state["seg_adv_feedback_email"] = (
-                                    "error",
-                                    f"❌ {erro_envio}",
-                                )
-                        st.session_state["seg_adv_aguardando_formato"] = False
-                        st.rerun()
+                    st.rerun()
 
     feedback = st.session_state.get("seg_adv_feedback_email")
     if isinstance(feedback, tuple) and len(feedback) == 2:
