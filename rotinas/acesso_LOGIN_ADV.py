@@ -30,7 +30,7 @@ STATUS_ATIVO = "ATIVO"
 
 MAX_TENTATIVAS_SENHA = 5
 TEMPO_ESPERA_ESQUECI_SEGUNDOS = 15
-TEMPO_SAUDACAO_SEGUNDOS = 5
+TEMPO_SAUDACAO_SEGUNDOS = 3
 
 def _carregar_acesso_log():
     for candidato in ("rotinas.acesso_LOG", "acesso_LOG"):
