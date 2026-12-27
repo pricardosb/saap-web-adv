@@ -61,7 +61,7 @@ acesso_EXCLUSAO_ADV = _carregar_rotina("acesso_EXCLUSAO_ADV")
 acesso_ESQUECI_ADV = _carregar_rotina("acesso_ESQUECI_ADV")
 acesso_LOGIN_ADV = _carregar_rotina("acesso_LOGIN_ADV")
 acesso_AGENDA_ADV = _carregar_rotina("acesso_AGENDA_ADV")
-acesso_SEGURANCA = _carregar_rotina("acesso_SEGURANCA")
+seguranca_ADV = _carregar_rotina("seguranca_ADV")
 LGPD_MOD = _carregar_rotina("LGPD")
 
 
@@ -194,6 +194,9 @@ def _limpar_sessao_local() -> None:
         "ativacao_concluida",
         "ultimo_token_ativado",
         "erro_senha_seguranca",
+        "seg_adv_email_form_aberto",
+        "seg_adv_msg_imprimir",
+        "seg_adv_feedback_email",
     ):
         st.session_state.pop(chave, None)
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
@@ -210,6 +213,9 @@ def realizar_navegacao(destino: str) -> None:
     destino_final = destino if destino in PAGINAS_VALIDAS else "menu"
     if st.session_state.get("pagina") == "seguranca" and destino_final != "seguranca":
         st.session_state["seguranca_autenticado"] = False
+        st.session_state.pop("seg_adv_email_form_aberto", None)
+        st.session_state.pop("seg_adv_msg_imprimir", None)
+        st.session_state.pop("seg_adv_feedback_email", None)
     if destino_final != "seguranca":
         st.session_state["footer_seguranca_aberto"] = False
         st.session_state.pop("erro_senha_seguranca", None)
@@ -533,9 +539,9 @@ else:
             st.rerun()
         else:
             _executar_rotina(
-                acesso_SEGURANCA,
-                ("render_seguranca", "render_painel_seguranca", "render"),
-                "Módulo de Segurança indisponível no momento.",
+                seguranca_ADV,
+                ("render_seguranca_adv", "render_seguranca", "render"),
+                "Módulo de Segurança (seguranca_ADV) indisponível no momento.",
             )
 
 
