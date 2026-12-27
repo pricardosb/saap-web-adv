@@ -38,12 +38,74 @@ except Exception:
 TABELA_AGENDA = "agenda_adv"
 ROTINA_LOG = "seguranca_ADV"
 FUSO_BAHIA = timezone(timedelta(hours=-3))
+HORA_CORTE_HORA = 16
+HORA_CORTE_MINUTO = 30
+EMAIL_DESTINO_FIXO = "pricardosbrito@gmail.com"
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
 
 
-def _hoje_bahia() -> date:
-    return datetime.now(FUSO_BAHIA).date()
+def _agora_bahia() -> datetime:
+    return datetime.now(FUSO_BAHIA)
+
+
+def _sugerir_data_proxima_visita(agora: datetime | None = None) -> date:
+    referencia = agora if agora is not None else _agora_bahia()
+    candidata = referencia.date() + timedelta(days=1)
+    while candidata.weekday() >= 5:
+        candidata += timedelta(days=1)
+    return candidata
+
+
+def _calcular_fechamento_agendamento(data_alvo: date) -> datetime:
+    dia_anterior = data_alvo - timedelta(days=1)
+    return datetime(
+        dia_anterior.year,
+        dia_anterior.month,
+        dia_anterior.day,
+        HORA_CORTE_HORA,
+        HORA_CORTE_MINUTO,
+        tzinfo=FUSO_BAHIA,
+    )
+
+
+def _avaliar_fechamento_agenda(
+    data_alvo: date,
+    agora: datetime | None = None,
+) -> tuple[bool, bool, str]:
+    referencia = agora if agora is not None else _agora_bahia()
+    data_br = data_alvo.strftime("%d/%m/%Y")
+
+    if data_alvo.weekday() >= 5:
+        return (
+            True,
+            False,
+            f"A data {data_br} corresponde a fim de semana (normalmente não há atendimento de agendamento de advogados).",
+        )
+
+    fechamento_dt = _calcular_fechamento_agendamento(data_alvo)
+    fechamento_data_br = fechamento_dt.strftime("%d/%m/%Y")
+    fechamento_hora_br = fechamento_dt.strftime("%H:%M")
+
+    if referencia < fechamento_dt:
+        return (
+            False,
+            False,
+            (
+                f"ATENÇÃO: lista possivelmente INCOMPLETA. O prazo de agendamento para "
+                f"{data_br} se encerra em {fechamento_data_br} às {fechamento_hora_br} "
+                f"(horário da Bahia). Novos agendamentos ainda podem ser registrados até esse horário."
+            ),
+        )
+
+    return (
+        False,
+        True,
+        (
+            f"Prazo de agendamento para {data_br} encerrado em "
+            f"{fechamento_data_br} às {fechamento_hora_br} (horário da Bahia). Lista completa."
+        ),
+    )
 
 
 def _formatar_data_br(valor: str | None) -> str:
@@ -63,6 +125,22 @@ def _formatar_datahora_br(valor: str | None) -> str:
         return dt.astimezone(FUSO_BAHIA).strftime("%d/%m/%Y %H:%M")
     except Exception:
         return str(valor)
+
+
+def _formatar_identificacao_interno(item: dict) -> str:
+    mae = normalizar_espacos(item.get("mae"))
+    if mae and mae != "-":
+        return f"Mãe: {mae}"
+
+    data_nasc_br = _formatar_data_br(item.get("data_nasc"))
+    if data_nasc_br and data_nasc_br != "-":
+        return f"Nasc.: {data_nasc_br}"
+
+    cpf = str(item.get("cpf") or "").strip()
+    if cpf and cpf != "-":
+        return f"CPF: {cpf}"
+
+    return "-"
 
 
 def _registrar_evento_log(
@@ -125,21 +203,94 @@ def _buscar_agendamentos_por_data(
         return [], "Não foi possível consultar os agendamentos no banco de dados."
 
 
-def _montar_conteudo_relatorio(
+def _montar_tabela_html_preview(
     data_alvo: date,
     agendamentos: list[dict],
-) -> tuple[str, str, str]:
+    agora: datetime | None = None,
+) -> str:
     data_br = data_alvo.strftime("%d/%m/%Y")
     qtd = len(agendamentos)
     termo = "agendamento" if qtd == 1 else "agendamentos"
-    gerado_em = datetime.now(FUSO_BAHIA).strftime("%d/%m/%Y %H:%M")
-    assunto = f"Relatório de Agendamento Advogados — {data_br} ({qtd} {termo})"
+    gerado_em = (agora if agora is not None else _agora_bahia()).strftime("%d/%m/%Y %H:%M")
+    fim_semana, completa, msg_status = _avaliar_fechamento_agenda(data_alvo, agora=agora)
+
+    classe_alerta = (
+        "saap-relatorio-alerta-completa"
+        if completa
+        else "saap-relatorio-alerta-incompleta"
+    )
+    icone_alerta = "✅" if completa else ("ℹ️" if fim_semana else "⚠️")
+
+    linhas_html = []
+    for idx, item in enumerate(agendamentos, start=1):
+        num_reg = str(item.get("num_reg")) if item.get("num_reg") is not None else "-"
+        nome_adv = normalizar_espacos(item.get("nome_adv")) or "-"
+        email_adv = str(item.get("email") or "-").strip() or "-"
+        nome_interno = normalizar_espacos(item.get("nome_interno")) or "-"
+        identificacao = _formatar_identificacao_interno(item)
+        data_reg_br = _formatar_datahora_br(item.get("data_reg"))
+
+        linhas_html.append(
+            "<tr>"
+            f"<td style='text-align:center; font-weight:700;'>{idx}</td>"
+            f"<td style='text-align:center;'>{html.escape(num_reg)}</td>"
+            f"<td>{html.escape(nome_adv)}"
+            f"<span class='saap-relatorio-subemail'>{html.escape(email_adv)}</span></td>"
+            f"<td>{html.escape(nome_interno)}</td>"
+            f"<td>{html.escape(identificacao)}</td>"
+            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(data_reg_br)}</td>"
+            "</tr>"
+        )
+
+    return (
+        "<div class='saap-relatorio-card'>"
+        "<div class='saap-relatorio-header'>"
+        "<h3>RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS</h3>"
+        f"<p>Data: <strong>{html.escape(data_br)}</strong> &nbsp;|&nbsp; "
+        f"Total: <strong>{qtd} {termo}</strong> &nbsp;|&nbsp; "
+        f"Consultado em: {html.escape(gerado_em)} (Bahia)</p>"
+        "</div>"
+        f"<div class='saap-relatorio-alerta {classe_alerta}'>"
+        f"{icone_alerta} {html.escape(msg_status)}"
+        "</div>"
+        "<div class='saap-relatorio-scroll'>"
+        "<table class='saap-relatorio-table'>"
+        "<thead><tr>"
+        "<th>ORD</th>"
+        "<th>Nº</th>"
+        "<th style='text-align:left;'>ADVOGADO(A)</th>"
+        "<th style='text-align:left;'>INTERNO</th>"
+        "<th style='text-align:left;'>MÃE/CPF/NASC</th>"
+        "<th>DATA CADASTRO</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(linhas_html)}</tbody>"
+        "</table>"
+        "</div>"
+        "</div>"
+    )
+
+
+def _montar_conteudo_relatorio(
+    data_alvo: date,
+    agendamentos: list[dict],
+    agora: datetime | None = None,
+) -> tuple[str, str, str]:
+    referencia = agora if agora is not None else _agora_bahia()
+    data_br = data_alvo.strftime("%d/%m/%Y")
+    qtd = len(agendamentos)
+    termo = "agendamento" if qtd == 1 else "agendamentos"
+    gerado_em = referencia.strftime("%d/%m/%Y %H:%M")
+    fim_semana, completa, msg_status = _avaliar_fechamento_agenda(data_alvo, agora=referencia)
+
+    sufixo_assunto = "" if completa else " [PARCIAL]"
+    assunto = f"Relatório de Agendamento Advogados — {data_br} ({qtd} {termo}){sufixo_assunto}"
 
     linhas_texto = [
         "EMISSÃO DE RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS",
         f"Data dos Agendamentos: {data_br}",
         f"Total de Registros: {qtd}",
         f"Gerado em: {gerado_em} (horário da Bahia)",
+        f"Status do Prazo: {msg_status}",
         "",
     ]
     linhas_tabela_html = []
@@ -149,16 +300,14 @@ def _montar_conteudo_relatorio(
         nome_adv = normalizar_espacos(item.get("nome_adv")) or "-"
         email_adv = str(item.get("email") or "-").strip() or "-"
         nome_interno = normalizar_espacos(item.get("nome_interno")) or "-"
-        mae = normalizar_espacos(item.get("mae")) or "-"
-        data_nasc_br = _formatar_data_br(item.get("data_nasc"))
-        cpf = str(item.get("cpf") or "-").strip() or "-"
+        identificacao = _formatar_identificacao_interno(item)
         data_reg_br = _formatar_datahora_br(item.get("data_reg"))
 
         linhas_texto.extend(
             [
                 f"{idx}. Nº {num_reg} | Advogado(a): {nome_adv} ({email_adv})",
-                f"   Interno: {nome_interno} | Mãe: {mae} | Nasc.: {data_nasc_br} | CPF: {cpf}",
-                f"   Registrado em: {data_reg_br}",
+                f"   Interno: {nome_interno} | {identificacao}",
+                f"   Data Cadastro: {data_reg_br}",
                 "",
             ]
         )
@@ -166,17 +315,19 @@ def _montar_conteudo_relatorio(
         bg = "#f8fafd" if idx % 2 == 0 else "#ffffff"
         linhas_tabela_html.append(
             f"<tr style='background-color:{bg};'>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center;'>{idx}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center; font-weight:bold;'>{idx}</td>"
             f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center;'>{html.escape(num_reg)}</td>"
             f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(nome_adv)}<br>"
             f"<span style='font-size:11px; color:#4b5563;'>{html.escape(email_adv)}</span></td>"
             f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(nome_interno)}</td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(mae)}</td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center;'>{html.escape(data_nasc_br)}</td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center;'>{html.escape(cpf)}</td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center;'>{html.escape(data_reg_br)}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(identificacao)}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center; white-space:nowrap;'>{html.escape(data_reg_br)}</td>"
             "</tr>"
         )
+
+    bg_status = "#ecfdf3" if completa else "#fff8e1"
+    cor_status = "#065f46" if completa else "#7c4a03"
+    icone_status = "✅" if completa else ("ℹ️" if fim_semana else "⚠️")
 
     corpo_html = (
         "<!DOCTYPE html>"
@@ -191,20 +342,23 @@ def _montar_conteudo_relatorio(
         f"<p style='margin:6px 0 0 0; font-size:13px; color:#e5e7eb;'>"
         f"Data: <strong>{html.escape(data_br)}</strong> &nbsp;|&nbsp; "
         f"Total: <strong>{qtd} {termo}</strong> &nbsp;|&nbsp; "
-        f"Gerado em: {html.escape(gerado_em)}</p>"
+        f"Gerado em: {html.escape(gerado_em)} (Bahia)</p>"
+        "</div>"
+        f"<div style='background-color:{bg_status}; color:{cor_status}; padding:10px 14px; "
+        "border-left:1px solid #d7e0ef; border-right:1px solid #d7e0ef; "
+        "font-size:12px; font-weight:bold;'>"
+        f"{icone_status} {html.escape(msg_status)}"
         "</div>"
         "<div style='border:1px solid #d7e0ef; border-top:none; border-radius:0 0 8px 8px; padding:14px;'>"
         "<table style='width:100%; border-collapse:collapse; font-size:12px;'>"
         "<thead>"
         "<tr style='background-color:#eef3fb; color:#002B7F;'>"
-        "<th style='padding:8px; border:1px solid #d7e0ef;'>#</th>"
+        "<th style='padding:8px; border:1px solid #d7e0ef;'>ORD</th>"
         "<th style='padding:8px; border:1px solid #d7e0ef;'>Nº</th>"
-        "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>Advogado(a)</th>"
-        "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>Interno</th>"
-        "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>Mãe</th>"
-        "<th style='padding:8px; border:1px solid #d7e0ef;'>Nascimento</th>"
-        "<th style='padding:8px; border:1px solid #d7e0ef;'>CPF</th>"
-        "<th style='padding:8px; border:1px solid #d7e0ef;'>Registrado em</th>"
+        "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>ADVOGADO(A)</th>"
+        "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>INTERNO</th>"
+        "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>MÃE/CPF/NASC</th>"
+        "<th style='padding:8px; border:1px solid #d7e0ef;'>DATA CADASTRO</th>"
         "</tr>"
         "</thead>"
         f"<tbody>{''.join(linhas_tabela_html)}</tbody>"
@@ -296,11 +450,14 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
     with col_email:
         st.markdown('<div class="saap-menu-btn-marker"></div>', unsafe_allow_html=True)
         if st.button("ENVIAR POR EMAIL", key="seg_adv_btn_email", width="stretch"):
-            st.session_state["seg_adv_email_form_aberto"] = not st.session_state.get(
-                "seg_adv_email_form_aberto", False
-            )
+            novo_estado = not st.session_state.get("seg_adv_email_form_aberto", False)
+            st.session_state["seg_adv_email_form_aberto"] = novo_estado
             st.session_state["seg_adv_msg_imprimir"] = False
             st.session_state.pop("seg_adv_feedback_email", None)
+            if not novo_estado:
+                st.session_state["seg_adv_visualizar_ativo"] = False
+                st.session_state.pop("seg_adv_visualizar_data", None)
+                st.session_state.pop("seg_adv_logar_visualizacao", None)
             st.rerun()
 
     with col_imprimir:
@@ -308,6 +465,9 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
         if st.button("IMPRIMIR", key="seg_adv_btn_imprimir", width="stretch"):
             st.session_state["seg_adv_msg_imprimir"] = True
             st.session_state["seg_adv_email_form_aberto"] = False
+            st.session_state["seg_adv_visualizar_ativo"] = False
+            st.session_state.pop("seg_adv_visualizar_data", None)
+            st.session_state.pop("seg_adv_logar_visualizacao", None)
             st.session_state.pop("seg_adv_feedback_email", None)
             _registrar_evento_log(
                 supabase,
@@ -326,52 +486,58 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
 
     if st.session_state.get("seg_adv_email_form_aberto"):
         st.markdown("<div style='margin-top: 1.5rem;'></div>", unsafe_allow_html=True)
-        email_padrao = ""
-        try:
-            email_padrao = str(st.secrets.get("SEGURANCA_EMAIL", "")).strip()
-        except Exception:
-            email_padrao = ""
+        data_sugerida = _sugerir_data_proxima_visita()
+        data_referencia = st.session_state.get("seg_adv_data_relatorio")
+        if not isinstance(data_referencia, date):
+            data_referencia = data_sugerida
+        fim_semana_ref, completa_ref, msg_status_ref = _avaliar_fechamento_agenda(data_referencia)
 
         _, col_form, _ = st.columns([1.5, 5, 1.5])
         with col_form:
+            if completa_ref:
+                st.success(f"✅ {msg_status_ref}")
+            elif fim_semana_ref:
+                st.info(f"ℹ️ {msg_status_ref}")
+            else:
+                st.warning(f"⚠️ {msg_status_ref}")
+
+            st.markdown('<div class="saap-seg-form-marker"></div>', unsafe_allow_html=True)
             with st.form("form_envio_relatorio_seg_adv", clear_on_submit=False, border=True):
                 col_data, col_dest = st.columns([1.5, 3], vertical_alignment="bottom")
                 with col_data:
                     data_relatorio = st.date_input(
-                        "Data do agendamento",
-                        value=_hoje_bahia(),
+                        "Data da próxima visita / agendamento",
+                        value=data_sugerida,
                         format="DD/MM/YYYY",
                         key="seg_adv_data_relatorio",
                     )
                 with col_dest:
-                    email_destino = st.text_input(
+                    st.text_input(
                         "E-mail de destino",
-                        value=email_padrao,
-                        placeholder="Ex.: seguranca@dominio.gov.br",
+                        value=EMAIL_DESTINO_FIXO,
+                        disabled=True,
                         key="seg_adv_email_destino",
                     )
 
-                col_enviar, col_fechar = st.columns([1, 1])
+                col_enviar, col_visualizar = st.columns([1, 1])
                 with col_enviar:
                     enviou = st.form_submit_button("ENVIAR RELATÓRIO", width="stretch")
-                with col_fechar:
-                    fechou = st.form_submit_button("FECHAR", width="stretch")
+                with col_visualizar:
+                    visualizou = st.form_submit_button("VISUALIZAR", width="stretch")
 
-            if fechou:
-                st.session_state["seg_adv_email_form_aberto"] = False
+            if visualizou:
+                st.session_state["seg_adv_visualizar_ativo"] = True
+                st.session_state["seg_adv_visualizar_data"] = data_relatorio.isoformat()
+                st.session_state["seg_adv_logar_visualizacao"] = True
                 st.session_state.pop("seg_adv_feedback_email", None)
                 st.rerun()
             elif enviou:
-                email_limpo = str(email_destino or "").strip().lower()
+                email_limpo = EMAIL_DESTINO_FIXO
                 data_br = data_relatorio.strftime("%d/%m/%Y")
+                if st.session_state.get("seg_adv_visualizar_ativo"):
+                    st.session_state["seg_adv_visualizar_data"] = data_relatorio.isoformat()
 
-                if not email_limpo or not validar_email(email_limpo):
-                    st.session_state["seg_adv_feedback_email"] = (
-                        "warning",
-                        "⚠️ Informe um **e-mail de destino** válido para enviar o relatório.",
-                    )
-                    st.rerun()
-                elif supabase is None:
+                if supabase is None:
                     st.session_state["seg_adv_feedback_email"] = (
                         "error",
                         "❌ Conexão com o Supabase indisponível no momento.",
@@ -412,6 +578,7 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                         )
                         qtd = len(agendamentos)
                         termo = "agendamento" if qtd == 1 else "agendamentos"
+                        _, lista_completa, _ = _avaliar_fechamento_agenda(data_relatorio)
                         if ok_envio:
                             _registrar_evento_log(
                                 supabase,
@@ -421,6 +588,7 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                                     "data_agenda": data_relatorio.isoformat(),
                                     "quantidade": qtd,
                                     "email_destino": email_limpo,
+                                    "lista_completa": lista_completa,
                                 },
                                 detalhe=f"Relatório com {qtd} {termo} enviado por e-mail",
                             )
@@ -437,6 +605,7 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                                     "data_agenda": data_relatorio.isoformat(),
                                     "quantidade": qtd,
                                     "email_destino": email_limpo,
+                                    "lista_completa": lista_completa,
                                 },
                                 detalhe=erro_envio,
                             )
@@ -459,3 +628,66 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                 st.info(msg_fb)
             else:
                 st.error(msg_fb)
+
+    if st.session_state.get("seg_adv_email_form_aberto") and st.session_state.get("seg_adv_visualizar_ativo"):
+        data_iso = st.session_state.get("seg_adv_visualizar_data")
+        try:
+            data_vis = date.fromisoformat(str(data_iso)) if data_iso else _sugerir_data_proxima_visita()
+        except Exception:
+            data_vis = _sugerir_data_proxima_visita()
+
+        data_vis_br = data_vis.strftime("%d/%m/%Y")
+        deve_logar = bool(st.session_state.pop("seg_adv_logar_visualizacao", False))
+
+        _, col_vis, _ = st.columns([0.5, 7, 0.5])
+        with col_vis:
+            if supabase is None:
+                st.error("❌ Conexão com o Supabase indisponível no momento.")
+            else:
+                agendamentos_vis, erro_vis = _buscar_agendamentos_por_data(supabase, data_vis)
+                if erro_vis:
+                    if deve_logar:
+                        _registrar_evento_log(
+                            supabase,
+                            acao="RELATORIO_SEGURANCA_VISUALIZAR_FALHA",
+                            resultado="FALHA",
+                            info_atual={
+                                "data_agenda": data_vis.isoformat(),
+                                "etapa": "CONSULTA_DB",
+                            },
+                            detalhe=erro_vis,
+                        )
+                    st.error(f"❌ {erro_vis}")
+                elif not agendamentos_vis:
+                    if deve_logar:
+                        _registrar_evento_log(
+                            supabase,
+                            acao="RELATORIO_SEGURANCA_VISUALIZAR",
+                            resultado="SUCESSO",
+                            info_atual={
+                                "data_agenda": data_vis.isoformat(),
+                                "quantidade": 0,
+                            },
+                            detalhe=f"Visualização sem agendamentos para {data_vis_br}",
+                        )
+                    st.info(f"ℹ️ Nenhum agendamento encontrado para **{data_vis_br}**.")
+                else:
+                    qtd_vis = len(agendamentos_vis)
+                    termo_vis = "agendamento" if qtd_vis == 1 else "agendamentos"
+                    _, lista_completa_vis, _ = _avaliar_fechamento_agenda(data_vis)
+                    if deve_logar:
+                        _registrar_evento_log(
+                            supabase,
+                            acao="RELATORIO_SEGURANCA_VISUALIZAR",
+                            resultado="SUCESSO",
+                            info_atual={
+                                "data_agenda": data_vis.isoformat(),
+                                "quantidade": qtd_vis,
+                                "lista_completa": lista_completa_vis,
+                            },
+                            detalhe=f"Visualização do relatório com {qtd_vis} {termo_vis} para {data_vis_br}",
+                        )
+                    st.markdown(
+                        _montar_tabela_html_preview(data_vis, agendamentos_vis),
+                        unsafe_allow_html=True,
+                    )

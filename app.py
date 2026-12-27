@@ -175,6 +175,23 @@ def _registrar_log_app(
         print(f"[ERRO LOG APP] {type(exc).__name__}: {exc}")
 
 
+CHAVES_SEGURANCA_ADV = (
+    "seg_adv_email_form_aberto",
+    "seg_adv_msg_imprimir",
+    "seg_adv_feedback_email",
+    "seg_adv_visualizar_ativo",
+    "seg_adv_visualizar_data",
+    "seg_adv_logar_visualizacao",
+    "seg_adv_data_relatorio",
+    "seg_adv_email_destino",
+)
+
+
+def _limpar_estado_seguranca_adv() -> None:
+    for chave in CHAVES_SEGURANCA_ADV:
+        st.session_state.pop(chave, None)
+
+
 def _limpar_sessao_local() -> None:
     st.session_state["usuario_logado"] = None
     st.session_state["seguranca_autenticado"] = False
@@ -194,9 +211,7 @@ def _limpar_sessao_local() -> None:
         "ativacao_concluida",
         "ultimo_token_ativado",
         "erro_senha_seguranca",
-        "seg_adv_email_form_aberto",
-        "seg_adv_msg_imprimir",
-        "seg_adv_feedback_email",
+        *CHAVES_SEGURANCA_ADV,
     ):
         st.session_state.pop(chave, None)
     st.session_state["unidade_selecionada"] = UNIDADE_PADRAO
@@ -213,9 +228,7 @@ def realizar_navegacao(destino: str) -> None:
     destino_final = destino if destino in PAGINAS_VALIDAS else "menu"
     if st.session_state.get("pagina") == "seguranca" and destino_final != "seguranca":
         st.session_state["seguranca_autenticado"] = False
-        st.session_state.pop("seg_adv_email_form_aberto", None)
-        st.session_state.pop("seg_adv_msg_imprimir", None)
-        st.session_state.pop("seg_adv_feedback_email", None)
+        _limpar_estado_seguranca_adv()
     if destino_final != "seguranca":
         st.session_state["footer_seguranca_aberto"] = False
         st.session_state.pop("erro_senha_seguranca", None)

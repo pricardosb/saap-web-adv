@@ -415,9 +415,181 @@ div.element-container:has(.saap-footer-form-marker),
     align-items: flex-end !important;
 }
 
+/* --- SEGURANÇA: FORMULÁRIO DE RELATÓRIO (CORES DO SISTEMA, TAMANHO ORIGINAL) --- */
+div.element-container:has(.saap-seg-form-marker),
+[data-testid="stElementContainer"]:has(.saap-seg-form-marker) {
+    display: none !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-seg-form-marker) [data-testid="stForm"],
+[data-testid="column"]:has(.saap-seg-form-marker) [data-testid="stForm"] {
+    background-color: rgba(255, 255, 255, 0.96) !important;
+    border: 1px solid #d7e0ef !important;
+    border-radius: 10px !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08) !important;
+}
+
+[data-testid="stColumn"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button,
+[data-testid="stColumn"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button,
+[data-testid="column"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button,
+[data-testid="column"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button {
+    border-radius: 8px !important;
+    border: 2px solid #CE1126 !important;
+    background-color: #FFFFFF !important;
+    color: #CE1126 !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.3px !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08) !important;
+    transition: all 0.25s ease-in-out !important;
+    outline: none !important;
+    cursor: pointer !important;
+}
+
+[data-testid="stColumn"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button p,
+[data-testid="stColumn"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button span,
+[data-testid="stColumn"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button p,
+[data-testid="stColumn"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button span,
+[data-testid="column"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button p,
+[data-testid="column"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button span,
+[data-testid="column"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button p,
+[data-testid="column"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button span {
+    color: inherit !important;
+    font-weight: 700 !important;
+    margin: 0 !important;
+}
+
+[data-testid="stColumn"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button:hover,
+[data-testid="stColumn"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button:hover,
+[data-testid="column"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button:hover,
+[data-testid="column"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button:hover {
+    background-color: #002B7F !important;
+    border-color: #002B7F !important;
+    color: #FFFFFF !important;
+    transform: translateY(-1px) !important;
+}
+
+[data-testid="stColumn"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button:focus,
+[data-testid="stColumn"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button:focus,
+[data-testid="column"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button:focus,
+[data-testid="column"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button:focus {
+    outline: none !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12) !important;
+}
+
+[data-testid="stColumn"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button:focus-visible,
+[data-testid="stColumn"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button:focus-visible,
+[data-testid="column"]:has(.saap-seg-form-marker) div.stFormSubmitButton > button:focus-visible,
+[data-testid="column"]:has(.saap-seg-form-marker) [data-testid="stFormSubmitButton"] > button:focus-visible {
+    outline: none !important;
+    box-shadow: 0 0 0 3px rgba(0, 43, 127, 0.25), 0 4px 10px rgba(0, 0, 0, 0.12) !important;
+}
+
+/* --- SEGURANÇA: TABELA DE VISUALIZAÇÃO DO RELATÓRIO --- */
+.saap-relatorio-card {
+    background-color: #FFFFFF;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 6px 15px rgba(0, 0, 0, 0.12);
+    border: 1px solid #d7e0ef;
+    margin-top: 1rem;
+}
+
+.saap-relatorio-header {
+    background: linear-gradient(135deg, #002B7F 0%, #1E3C72 100%);
+    color: #FFFFFF;
+    padding: 0.9rem 1.2rem;
+    border-bottom: 4px solid #CE1126;
+}
+
+.saap-relatorio-header h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #FFFFFF;
+}
+
+.saap-relatorio-header p {
+    margin: 0.35rem 0 0 0;
+    font-size: 0.85rem;
+    color: #e5e7eb;
+}
+
+.saap-relatorio-alerta {
+    padding: 0.65rem 1rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    border-bottom: 1px solid #d7e0ef;
+}
+
+.saap-relatorio-alerta-incompleta {
+    background-color: #fff8e1;
+    color: #7c4a03;
+}
+
+.saap-relatorio-alerta-completa {
+    background-color: #ecfdf3;
+    color: #065f46;
+}
+
+.saap-relatorio-scroll {
+    width: 100%;
+    overflow-x: auto;
+    padding: 0.75rem;
+    box-sizing: border-box;
+}
+
+.saap-relatorio-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+    color: #1f2937;
+}
+
+.saap-relatorio-table thead tr {
+    background-color: #eef3fb;
+    color: #002B7F;
+}
+
+.saap-relatorio-table th,
+.saap-relatorio-table td {
+    padding: 0.48rem 0.6rem;
+    border: 1px solid #d7e0ef;
+    vertical-align: middle;
+}
+
+.saap-relatorio-table th {
+    font-weight: 700;
+    text-transform: uppercase;
+    font-size: 0.76rem;
+    letter-spacing: 0.25px;
+    white-space: nowrap;
+}
+
+.saap-relatorio-table tbody tr:nth-child(even) {
+    background-color: #f8fafd;
+}
+
+.saap-relatorio-table tbody tr:hover {
+    background-color: #eef3fb;
+}
+
+.saap-relatorio-subemail {
+    display: block;
+    font-size: 0.74rem;
+    color: #4b5563;
+}
+
 @media (max-width: 768px) {
     [data-testid="stColumn"]:has(.saap-menu-btn-marker) div.stButton > button,
     [data-testid="column"]:has(.saap-menu-btn-marker) div.stButton > button {
         padding: 0 1rem !important;
+    }
+    .saap-relatorio-table {
+        font-size: 0.78rem;
     }
 }
