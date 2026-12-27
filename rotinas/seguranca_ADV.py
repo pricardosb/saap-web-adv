@@ -1,11 +1,19 @@
 # © 2026 Paulo Ricardo da Silva Brito. Todos os direitos reservados.
 import html
+import io
 import re
 import smtplib
 from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr
+
+import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
+from docx import Document
+from docx.enum.section import WD_ORIENT
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.shared import Cm, Pt
 from supabase import Client
 
 try:
@@ -166,6 +174,25 @@ def _erro_coluna_inexistente(exc: Exception) -> bool:
     )
 
 
+def _rolar_para_ancora(anchor_id: str) -> None:
+    """Executa scroll suave até a âncora informada no documento principal."""
+    components.html(
+        f"""
+        <script>
+            setTimeout(function() {{
+                const doc = window.parent.document;
+                const el = doc.getElementById("{anchor_id}");
+                if (el) {{
+                    el.scrollIntoView({{ behavior: "smooth", block: "start" }});
+                }}
+            }}, 180);
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
 def _registrar_evento_log(
     supabase: Client | None,
     acao: str,
@@ -239,6 +266,119 @@ def _extrair_campos_visualizacao(item: dict) -> dict[str, str]:
         "cela": _formatar_texto_opcional(item.get("cela")),
         "data_reg_br": _formatar_datahora_br(item.get("data_reg")),
     }
+
+
+def _montar_dataframe_relatorio(agendamentos: list[dict]) -> pd.DataFrame:
+    linhas = []
+    for idx, item in enumerate(agendamentos, start=1):
+        c = _extrair_campos_visualizacao(item)
+        linhas.append(
+            {
+                "ORDEM": idx,
+                "ADVOGADO(A)": c["nome_adv"],
+                "INTERNO": c["nome_interno"],
+                "MÃE/CPF/NASC": c["identificacao"],
+                "PAVILHÃO": c["pavilhao"],
+                "CELA": c["cela"],
+                "DATA CADASTRO": c["data_reg_br"],
+            }
+        )
+    return pd.DataFrame(linhas)
+
+
+def _gerar_anexo_excel(data_alvo: date, agendamentos: list[dict]) -> tuple[bytes, str, str, str]:
+    df = _montar_dataframe_relatorio(agendamentos)
+    nome_arquivo = f"relatorio_adv_seguranca_{data_alvo.strftime('%d-%m-%Y')}.xlsx"
+    buffer = io.BytesIO()
+
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="AGENDAMENTOS")
+        ws = writer.sheets["AGENDAMENTOS"]
+        for col_idx, col_name in enumerate(df.columns, start=1):
+            max_len = max(
+                [len(str(col_name))]
+                + [len(str(val)) for val in df[col_name].astype(str).tolist()]
+            )
+            col_letter = ws.cell(row=1, column=col_idx).column_letter
+            ws.column_dimensions[col_letter].width = min(max_len + 3, 45)
+
+    buffer.seek(0)
+    return (
+        buffer.getvalue(),
+        nome_arquivo,
+        "application",
+        "vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def _gerar_anexo_docx(
+    data_alvo: date,
+    agendamentos: list[dict],
+    agora: datetime | None = None,
+) -> tuple[bytes, str, str, str]:
+    df = _montar_dataframe_relatorio(agendamentos)
+    referencia = agora if agora is not None else _agora_bahia()
+    data_br = data_alvo.strftime("%d/%m/%Y")
+    qtd = len(agendamentos)
+    termo = "agendamento" if qtd == 1 else "agendamentos"
+    _, _, msg_status = _avaliar_fechamento_agenda(data_alvo, agora=referencia)
+
+    nome_arquivo = f"relatorio_adv_seguranca_{data_alvo.strftime('%d-%m-%Y')}.docx"
+    buffer = io.BytesIO()
+
+    doc = Document()
+    section = doc.sections[0]
+    section.orientation = WD_ORIENT.LANDSCAPE
+    section.page_width, section.page_height = section.page_height, section.page_width
+    section.left_margin = Cm(1.0)
+    section.right_margin = Cm(1.0)
+    section.top_margin = Cm(1.2)
+    section.bottom_margin = Cm(1.2)
+
+    titulo = doc.add_heading("RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS", level=1)
+    for run in titulo.runs:
+        run.font.size = Pt(13)
+
+    subtitulo = doc.add_paragraph(
+        f"Data: {data_br} | Total: {qtd} {termo} | "
+        f"Consultado em: {referencia.strftime('%d/%m/%Y %H:%M')} (Bahia)"
+    )
+    for run in subtitulo.runs:
+        run.font.size = Pt(9.5)
+
+    p_status = doc.add_paragraph(msg_status)
+    for run in p_status.runs:
+        run.font.size = Pt(9)
+        run.bold = True
+
+    tabela = doc.add_table(rows=1, cols=len(df.columns))
+    tabela.style = "Table Grid"
+    tabela.alignment = WD_TABLE_ALIGNMENT.CENTER
+
+    hdr_cells = tabela.rows[0].cells
+    for idx, col_name in enumerate(df.columns):
+        hdr_cells[idx].text = str(col_name)
+        for p in hdr_cells[idx].paragraphs:
+            for r in p.runs:
+                r.bold = True
+                r.font.size = Pt(8.5)
+
+    for _, row in df.iterrows():
+        row_cells = tabela.add_row().cells
+        for idx, col_name in enumerate(df.columns):
+            row_cells[idx].text = str(row[col_name])
+            for p in row_cells[idx].paragraphs:
+                for r in p.runs:
+                    r.font.size = Pt(8)
+
+    doc.save(buffer)
+    buffer.seek(0)
+    return (
+        buffer.getvalue(),
+        nome_arquivo,
+        "application",
+        "vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
 
 
 def _montar_tabela_html_preview(
@@ -401,9 +541,10 @@ def _enviar_email_relatorio(
     email_destino: str,
     data_alvo: date,
     agendamentos: list[dict],
-) -> tuple[bool, str | None]:
+    formato_anexo: str,
+) -> tuple[bool, str | None, str | None]:
     if not validar_email(email_destino):
-        return False, "Endereço de e-mail de destino inválido."
+        return False, "Endereço de e-mail de destino inválido.", None
 
     try:
         usuario_smtp = str(st.secrets.get("GMAIL_USER", "")).strip()
@@ -411,15 +552,21 @@ def _enviar_email_relatorio(
         senha_smtp = re.sub(r"\s+", "", senha_smtp_raw)
     except Exception as exc:
         print(f"[ERRO LEITURA SECRETS SMTP SEGURANCA] {exc}")
-        return False, "Não foi possível ler as credenciais SMTP em st.secrets."
+        return False, "Não foi possível ler as credenciais SMTP em st.secrets.", None
 
     if not usuario_smtp or not senha_smtp:
         return (
             False,
             "Credenciais SMTP não configuradas ou vazias no st.secrets (GMAIL_USER / GMAIL_APP_PASSWORD).",
+            None,
         )
 
     assunto, corpo_texto, corpo_html = _montar_conteudo_relatorio(data_alvo, agendamentos)
+
+    if formato_anexo == "Excel (.xlsx)":
+        anexo_bytes, nome_anexo, maintype, subtype = _gerar_anexo_excel(data_alvo, agendamentos)
+    else:
+        anexo_bytes, nome_anexo, maintype, subtype = _gerar_anexo_docx(data_alvo, agendamentos)
 
     msg = EmailMessage()
     msg["From"] = formataddr(("SAAP - Segurança CPFS", usuario_smtp))
@@ -427,6 +574,12 @@ def _enviar_email_relatorio(
     msg["Subject"] = assunto
     msg.set_content(corpo_texto)
     msg.add_alternative(corpo_html, subtype="html")
+    msg.add_attachment(
+        anexo_bytes,
+        maintype=maintype,
+        subtype=subtype,
+        filename=nome_anexo,
+    )
 
     try:
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
@@ -435,16 +588,17 @@ def _enviar_email_relatorio(
             server.ehlo()
             server.login(usuario_smtp, senha_smtp)
             server.send_message(msg)
-        return True, None
+        return True, None, nome_anexo
     except smtplib.SMTPAuthenticationError as exc:
         print(f"[ERRO SMTP AUTH SEGURANCA] {exc}")
         return (
             False,
             "Falha de autenticação no servidor de e-mail (verifique GMAIL_USER e GMAIL_APP_PASSWORD).",
+            None,
         )
     except Exception as exc:
         print(f"[ERRO SMTP ENVIO RELATORIO SEGURANCA] {exc}")
-        return False, "Falha ao conectar ou enviar pelo servidor de e-mail."
+        return False, "Falha ao conectar ou enviar pelo servidor de e-mail.", None
 
 
 def render_seguranca_adv(supabase_client: Client | None = None) -> None:
@@ -479,8 +633,11 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
             novo_estado = not st.session_state.get("seg_adv_email_form_aberto", False)
             st.session_state["seg_adv_email_form_aberto"] = novo_estado
             st.session_state["seg_adv_msg_imprimir"] = False
+            st.session_state["seg_adv_aguardando_formato"] = False
             st.session_state.pop("seg_adv_feedback_email", None)
-            if not novo_estado:
+            if novo_estado:
+                st.session_state["seg_adv_scroll_target"] = "ancora_form_email_seg"
+            else:
                 st.session_state["seg_adv_visualizar_ativo"] = False
                 st.session_state.pop("seg_adv_visualizar_data", None)
                 st.session_state.pop("seg_adv_logar_visualizacao", None)
@@ -491,6 +648,7 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
         if st.button("IMPRIMIR", key="seg_adv_btn_imprimir", width="stretch"):
             st.session_state["seg_adv_msg_imprimir"] = True
             st.session_state["seg_adv_email_form_aberto"] = False
+            st.session_state["seg_adv_aguardando_formato"] = False
             st.session_state["seg_adv_visualizar_ativo"] = False
             st.session_state.pop("seg_adv_visualizar_data", None)
             st.session_state.pop("seg_adv_logar_visualizacao", None)
@@ -511,7 +669,7 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
             st.warning("⚠️ **NÃO IMPLEMENTADO!!!**")
 
     if st.session_state.get("seg_adv_email_form_aberto"):
-        st.markdown("<div style='margin-top: 1.5rem;'></div>", unsafe_allow_html=True)
+        st.markdown("<div id='ancora_form_email_seg' style='margin-top: 1.5rem;'></div>", unsafe_allow_html=True)
         data_sugerida = _sugerir_data_proxima_visita()
         data_referencia = st.session_state.get("seg_adv_data_relatorio")
         if not isinstance(data_referencia, date):
@@ -555,90 +713,140 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                 st.session_state["seg_adv_visualizar_ativo"] = True
                 st.session_state["seg_adv_visualizar_data"] = data_relatorio.isoformat()
                 st.session_state["seg_adv_logar_visualizacao"] = True
+                st.session_state["seg_adv_aguardando_formato"] = False
+                st.session_state["seg_adv_scroll_target"] = "ancora_visualizacao_seg"
                 st.session_state.pop("seg_adv_feedback_email", None)
                 st.rerun()
             elif enviou:
-                email_limpo = EMAIL_DESTINO_FIXO
-                data_br = data_relatorio.strftime("%d/%m/%Y")
-                if st.session_state.get("seg_adv_visualizar_ativo"):
-                    st.session_state["seg_adv_visualizar_data"] = data_relatorio.isoformat()
+                st.session_state["seg_adv_aguardando_formato"] = True
+                st.session_state["seg_adv_data_envio_iso"] = data_relatorio.isoformat()
+                st.session_state["seg_adv_scroll_target"] = "ancora_formato_seg"
+                st.session_state.pop("seg_adv_feedback_email", None)
+                st.rerun()
 
-                if supabase is None:
-                    st.session_state["seg_adv_feedback_email"] = (
-                        "error",
-                        "❌ Conexão com o Supabase indisponível no momento.",
+            if st.session_state.get("seg_adv_aguardando_formato"):
+                data_envio_iso = st.session_state.get("seg_adv_data_envio_iso")
+                try:
+                    data_envio = date.fromisoformat(str(data_envio_iso)) if data_envio_iso else data_relatorio
+                except Exception:
+                    data_envio = data_relatorio
+                data_envio_br = data_envio.strftime("%d/%m/%Y")
+
+                st.markdown("<div id='ancora_formato_seg' style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
+                with st.container(border=True):
+                    st.markdown(f"**Selecione o tipo de arquivo para anexar ao e-mail ({data_envio_br}):**")
+                    formato_escolhido = st.radio(
+                        "Formato do anexo",
+                        options=["Excel (.xlsx)", "Word (.docx)"],
+                        horizontal=True,
+                        key="seg_adv_formato_anexo",
+                        label_visibility="collapsed",
                     )
-                    st.rerun()
-                else:
-                    agendamentos, erro_consulta = _buscar_agendamentos_por_data(
-                        supabase,
-                        data_relatorio,
-                    )
-                    if erro_consulta:
-                        _registrar_evento_log(
-                            supabase,
-                            acao="RELATORIO_SEGURANCA_EMAIL_FALHA",
-                            resultado="FALHA",
-                            info_atual={
-                                "data_agenda": data_relatorio.isoformat(),
-                                "etapa": "CONSULTA_DB",
-                            },
-                            detalhe=erro_consulta,
+                    col_conf, col_canc = st.columns([1, 1])
+                    with col_conf:
+                        confirmar_envio = st.button(
+                            "CONFIRMAR E ENVIAR",
+                            key="seg_adv_btn_confirmar_envio",
+                            type="primary",
+                            width="stretch",
                         )
+                    with col_canc:
+                        cancelar_envio = st.button(
+                            "CANCELAR",
+                            key="seg_adv_btn_cancelar_envio",
+                            width="stretch",
+                        )
+
+                if cancelar_envio:
+                    st.session_state["seg_adv_aguardando_formato"] = False
+                    st.rerun()
+
+                if confirmar_envio:
+                    email_limpo = EMAIL_DESTINO_FIXO
+                    if st.session_state.get("seg_adv_visualizar_ativo"):
+                        st.session_state["seg_adv_visualizar_data"] = data_envio.isoformat()
+
+                    if supabase is None:
                         st.session_state["seg_adv_feedback_email"] = (
                             "error",
-                            f"❌ {erro_consulta}",
+                            "❌ Conexão com o Supabase indisponível no momento.",
                         )
-                        st.rerun()
-                    elif not agendamentos:
-                        st.session_state["seg_adv_feedback_email"] = (
-                            "info",
-                            f"ℹ️ Nenhum agendamento encontrado para **{data_br}**.",
-                        )
+                        st.session_state["seg_adv_aguardando_formato"] = False
                         st.rerun()
                     else:
-                        ok_envio, erro_envio = _enviar_email_relatorio(
-                            email_destino=email_limpo,
-                            data_alvo=data_relatorio,
-                            agendamentos=agendamentos,
+                        agendamentos, erro_consulta = _buscar_agendamentos_por_data(
+                            supabase,
+                            data_envio,
                         )
-                        qtd = len(agendamentos)
-                        termo = "agendamento" if qtd == 1 else "agendamentos"
-                        _, lista_completa, _ = _avaliar_fechamento_agenda(data_relatorio)
-                        if ok_envio:
-                            _registrar_evento_log(
-                                supabase,
-                                acao="RELATORIO_SEGURANCA_EMAIL_SUCESSO",
-                                resultado="SUCESSO",
-                                info_atual={
-                                    "data_agenda": data_relatorio.isoformat(),
-                                    "quantidade": qtd,
-                                    "email_destino": email_limpo,
-                                    "lista_completa": lista_completa,
-                                },
-                                detalhe=f"Relatório com {qtd} {termo} enviado por e-mail",
-                            )
-                            st.session_state["seg_adv_feedback_email"] = (
-                                "success",
-                                f"✅ Relatório de **{data_br}** ({qtd} {termo}) enviado para **{email_limpo}**.",
-                            )
-                        else:
+                        if erro_consulta:
                             _registrar_evento_log(
                                 supabase,
                                 acao="RELATORIO_SEGURANCA_EMAIL_FALHA",
                                 resultado="FALHA",
                                 info_atual={
-                                    "data_agenda": data_relatorio.isoformat(),
-                                    "quantidade": qtd,
-                                    "email_destino": email_limpo,
-                                    "lista_completa": lista_completa,
+                                    "data_agenda": data_envio.isoformat(),
+                                    "etapa": "CONSULTA_DB",
+                                    "formato": formato_escolhido,
                                 },
-                                detalhe=erro_envio,
+                                detalhe=erro_consulta,
                             )
                             st.session_state["seg_adv_feedback_email"] = (
                                 "error",
-                                f"❌ {erro_envio}",
+                                f"❌ {erro_consulta}",
                             )
+                        elif not agendamentos:
+                            st.session_state["seg_adv_feedback_email"] = (
+                                "info",
+                                f"ℹ️ Nenhum agendamento encontrado para **{data_envio_br}**.",
+                            )
+                        else:
+                            ok_envio, erro_envio, nome_anexo = _enviar_email_relatorio(
+                                email_destino=email_limpo,
+                                data_alvo=data_envio,
+                                agendamentos=agendamentos,
+                                formato_anexo=formato_escolhido,
+                            )
+                            qtd = len(agendamentos)
+                            termo = "agendamento" if qtd == 1 else "agendamentos"
+                            _, lista_completa, _ = _avaliar_fechamento_agenda(data_envio)
+                            if ok_envio:
+                                _registrar_evento_log(
+                                    supabase,
+                                    acao="RELATORIO_SEGURANCA_EMAIL_SUCESSO",
+                                    resultado="SUCESSO",
+                                    info_atual={
+                                        "data_agenda": data_envio.isoformat(),
+                                        "quantidade": qtd,
+                                        "email_destino": email_limpo,
+                                        "lista_completa": lista_completa,
+                                        "formato": formato_escolhido,
+                                        "anexo": nome_anexo,
+                                    },
+                                    detalhe=f"Relatório com {qtd} {termo} enviado por e-mail com anexo {nome_anexo}",
+                                )
+                                st.session_state["seg_adv_feedback_email"] = (
+                                    "success",
+                                    f"✅ Relatório de **{data_envio_br}** ({qtd} {termo}) enviado para **{email_limpo}** com o anexo **{nome_anexo}**.",
+                                )
+                            else:
+                                _registrar_evento_log(
+                                    supabase,
+                                    acao="RELATORIO_SEGURANCA_EMAIL_FALHA",
+                                    resultado="FALHA",
+                                    info_atual={
+                                        "data_agenda": data_envio.isoformat(),
+                                        "quantidade": qtd,
+                                        "email_destino": email_limpo,
+                                        "lista_completa": lista_completa,
+                                        "formato": formato_escolhido,
+                                    },
+                                    detalhe=erro_envio,
+                                )
+                                st.session_state["seg_adv_feedback_email"] = (
+                                    "error",
+                                    f"❌ {erro_envio}",
+                                )
+                        st.session_state["seg_adv_aguardando_formato"] = False
                         st.rerun()
 
     feedback = st.session_state.get("seg_adv_feedback_email")
@@ -656,6 +864,7 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                 st.error(msg_fb)
 
     if st.session_state.get("seg_adv_email_form_aberto") and st.session_state.get("seg_adv_visualizar_ativo"):
+        st.markdown("<div id='ancora_visualizacao_seg'></div>", unsafe_allow_html=True)
         data_iso = st.session_state.get("seg_adv_visualizar_data")
         try:
             data_vis = date.fromisoformat(str(data_iso)) if data_iso else _sugerir_data_proxima_visita()
@@ -717,3 +926,7 @@ def render_seguranca_adv(supabase_client: Client | None = None) -> None:
                         _montar_tabela_html_preview(data_vis, agendamentos_vis),
                         unsafe_allow_html=True,
                     )
+
+    scroll_target = st.session_state.pop("seg_adv_scroll_target", None)
+    if scroll_target:
+        _rolar_para_ancora(scroll_target)
