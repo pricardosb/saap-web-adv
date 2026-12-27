@@ -227,6 +227,20 @@ def _buscar_agendamentos_por_data(
     return [], "Não foi possível consultar os agendamentos no banco de dados."
 
 
+def _extrair_campos_visualizacao(item: dict) -> dict[str, str]:
+    pavilhao_raw = item.get("pavilhao")
+    if pavilhao_raw is None or not str(pavilhao_raw).strip():
+        pavilhao_raw = item.get("pav")
+    return {
+        "nome_adv": normalizar_espacos(item.get("nome_adv")) or "-",
+        "nome_interno": normalizar_espacos(item.get("nome_interno")) or "-",
+        "identificacao": _formatar_identificacao_interno(item),
+        "pavilhao": _formatar_texto_opcional(pavilhao_raw),
+        "cela": _formatar_texto_opcional(item.get("cela")),
+        "data_reg_br": _formatar_datahora_br(item.get("data_reg")),
+    }
+
+
 def _montar_tabela_html_preview(
     data_alvo: date,
     agendamentos: list[dict],
@@ -247,25 +261,16 @@ def _montar_tabela_html_preview(
 
     linhas_html = []
     for idx, item in enumerate(agendamentos, start=1):
-        nome_adv = normalizar_espacos(item.get("nome_adv")) or "-"
-        nome_interno = normalizar_espacos(item.get("nome_interno")) or "-"
-        identificacao = _formatar_identificacao_interno(item)
-        pavilhao_raw = item.get("pavilhao")
-        if pavilhao_raw is None or not str(pavilhao_raw).strip():
-            pavilhao_raw = item.get("pav")
-        pavilhao = _formatar_texto_opcional(pavilhao_raw)
-        cela = _formatar_texto_opcional(item.get("cela"))
-        data_reg_br = _formatar_datahora_br(item.get("data_reg"))
-
+        c = _extrair_campos_visualizacao(item)
         linhas_html.append(
             "<tr>"
             f"<td style='text-align:center; font-weight:700;'>{idx}</td>"
-            f"<td>{html.escape(nome_adv)}</td>"
-            f"<td>{html.escape(nome_interno)}</td>"
-            f"<td>{html.escape(identificacao)}</td>"
-            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(pavilhao)}</td>"
-            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(cela)}</td>"
-            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(data_reg_br)}</td>"
+            f"<td>{html.escape(c['nome_adv'])}</td>"
+            f"<td>{html.escape(c['nome_interno'])}</td>"
+            f"<td>{html.escape(c['identificacao'])}</td>"
+            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(c['pavilhao'])}</td>"
+            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(c['cela'])}</td>"
+            f"<td style='text-align:center; white-space:nowrap;'>{html.escape(c['data_reg_br'])}</td>"
             "</tr>"
         )
 
@@ -273,8 +278,8 @@ def _montar_tabela_html_preview(
         "<div class='saap-relatorio-card'>"
         "<div class='saap-relatorio-header'>"
         "<h3>RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS</h3>"
-        f"<p>Data: <strong>{html.escape(data_br)}</strong> &nbsp;|&nbsp; "
-        f"Total: <strong>{qtd} {termo}</strong> &nbsp;|&nbsp; "
+        f"<p>Data: <strong>{html.escape(data_br)}</strong>  |  "
+        f"Total: <strong>{qtd} {termo}</strong>  |  "
         f"Consultado em: {html.escape(gerado_em)} (Bahia)</p>"
         "</div>"
         f"<div class='saap-relatorio-alerta {classe_alerta}'>"
@@ -314,28 +319,20 @@ def _montar_conteudo_relatorio(
     assunto = f"Relatório de Agendamento Advogados — {data_br} ({qtd} {termo}){sufixo_assunto}"
 
     linhas_texto = [
-        "EMISSÃO DE RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS",
-        f"Data dos Agendamentos: {data_br}",
-        f"Total de Registros: {qtd}",
-        f"Gerado em: {gerado_em} (horário da Bahia)",
+        "RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS",
+        f"Data: {data_br} | Total: {qtd} {termo} | Consultado em: {gerado_em} (Bahia)",
         f"Status do Prazo: {msg_status}",
         "",
     ]
     linhas_tabela_html = []
 
     for idx, item in enumerate(agendamentos, start=1):
-        num_reg = str(item.get("num_reg")) if item.get("num_reg") is not None else "-"
-        nome_adv = normalizar_espacos(item.get("nome_adv")) or "-"
-        email_adv = str(item.get("email") or "-").strip() or "-"
-        nome_interno = normalizar_espacos(item.get("nome_interno")) or "-"
-        identificacao = _formatar_identificacao_interno(item)
-        data_reg_br = _formatar_datahora_br(item.get("data_reg"))
+        c = _extrair_campos_visualizacao(item)
 
         linhas_texto.extend(
             [
-                f"{idx}. Nº {num_reg} | Advogado(a): {nome_adv} ({email_adv})",
-                f"   Interno: {nome_interno} | {identificacao}",
-                f"   Data Cadastro: {data_reg_br}",
+                f"ORDEM {idx} | Advogado(a): {c['nome_adv']} | Interno: {c['nome_interno']}",
+                f"   {c['identificacao']} | Pavilhão: {c['pavilhao']} | Cela: {c['cela']} | Data Cadastro: {c['data_reg_br']}",
                 "",
             ]
         )
@@ -343,13 +340,13 @@ def _montar_conteudo_relatorio(
         bg = "#f8fafd" if idx % 2 == 0 else "#ffffff"
         linhas_tabela_html.append(
             f"<tr style='background-color:{bg};'>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center; font-weight:bold;'>{idx}</td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center;'>{html.escape(num_reg)}</td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(nome_adv)}<br>"
-            f"<span style='font-size:11px; color:#4b5563;'>{html.escape(email_adv)}</span></td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(nome_interno)}</td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(identificacao)}</td>"
-            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center; white-space:nowrap;'>{html.escape(data_reg_br)}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center; font-weight:700;'>{idx}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(c['nome_adv'])}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(c['nome_interno'])}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef;'>{html.escape(c['identificacao'])}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center; white-space:nowrap;'>{html.escape(c['pavilhao'])}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center; white-space:nowrap;'>{html.escape(c['cela'])}</td>"
+            f"<td style='padding:8px; border:1px solid #d7e0ef; text-align:center; white-space:nowrap;'>{html.escape(c['data_reg_br'])}</td>"
             "</tr>"
         )
 
@@ -362,30 +359,31 @@ def _montar_conteudo_relatorio(
         "<html lang='pt-BR'>"
         "<head><meta charset='UTF-8'></head>"
         "<body style='font-family:Arial,sans-serif; color:#1f2937; margin:0; padding:16px;'>"
-        "<div style='max-width:960px; margin:0 auto;'>"
+        "<div style='max-width:1050px; margin:0 auto;'>"
         "<div style='background-color:#002B7F; color:#ffffff; padding:14px 18px; "
         "border-radius:8px 8px 0 0; border-bottom:4px solid #CE1126;'>"
-        "<h2 style='margin:0; font-size:18px; text-transform:uppercase;'>"
-        "EMISSÃO DE RELATÓRIO DE AGENDAMENTO ADVOGADOS</h2>"
+        "<h3 style='margin:0; font-size:17px; text-transform:uppercase;'>"
+        "RELATÓRIO DE AGENDAMENTO ADVOGADOS - CPFS</h3>"
         f"<p style='margin:6px 0 0 0; font-size:13px; color:#e5e7eb;'>"
-        f"Data: <strong>{html.escape(data_br)}</strong> &nbsp;|&nbsp; "
-        f"Total: <strong>{qtd} {termo}</strong> &nbsp;|&nbsp; "
-        f"Gerado em: {html.escape(gerado_em)} (Bahia)</p>"
+        f"Data: <strong>{html.escape(data_br)}</strong>  |  "
+        f"Total: <strong>{qtd} {termo}</strong>  |  "
+        f"Consultado em: {html.escape(gerado_em)} (Bahia)</p>"
         "</div>"
         f"<div style='background-color:{bg_status}; color:{cor_status}; padding:10px 14px; "
         "border-left:1px solid #d7e0ef; border-right:1px solid #d7e0ef; "
         "font-size:12px; font-weight:bold;'>"
         f"{icone_status} {html.escape(msg_status)}"
         "</div>"
-        "<div style='border:1px solid #d7e0ef; border-top:none; border-radius:0 0 8px 8px; padding:14px;'>"
+        "<div style='border:1px solid #d7e0ef; border-top:none; border-radius:0 0 8px 8px; padding:14px; overflow-x:auto;'>"
         "<table style='width:100%; border-collapse:collapse; font-size:12px;'>"
         "<thead>"
         "<tr style='background-color:#eef3fb; color:#002B7F;'>"
-        "<th style='padding:8px; border:1px solid #d7e0ef;'>ORD</th>"
-        "<th style='padding:8px; border:1px solid #d7e0ef;'>Nº</th>"
+        "<th style='padding:8px; border:1px solid #d7e0ef;'>ORDEM</th>"
         "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>ADVOGADO(A)</th>"
         "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>INTERNO</th>"
         "<th style='padding:8px; border:1px solid #d7e0ef; text-align:left;'>MÃE/CPF/NASC</th>"
+        "<th style='padding:8px; border:1px solid #d7e0ef;'>PAVILHÃO</th>"
+        "<th style='padding:8px; border:1px solid #d7e0ef;'>CELA</th>"
         "<th style='padding:8px; border:1px solid #d7e0ef;'>DATA CADASTRO</th>"
         "</tr>"
         "</thead>"
