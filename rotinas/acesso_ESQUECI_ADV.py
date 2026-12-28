@@ -505,7 +505,7 @@ def _voltar_ao_menu() -> None:
 
 def _limpar_parametros_redefinicao() -> None:
     st.session_state["esqueci_senha_concluida"] = False
-    st.session_state["esqueci_etapa"] = "solicitar"
+    st.session_state.pop("esqueci_etapa", None)
     st.session_state.pop("esqueci_login_alvo", None)
     st.session_state.pop("esqueci_token_gerado", None)
     st.session_state.pop("ultimo_token_redefinido", None)
@@ -579,9 +579,13 @@ def _ativar_enter_esqueci() -> None:
                 if (form._lastEnterEsqueciSubmit && agora - form._lastEnterEsqueciSubmit < 600) return;
                 form._lastEnterEsqueciSubmit = agora;
 
+                const botoesSubmit = Array.from(
+                    form.querySelectorAll('[data-testid="stFormSubmitButton"] button')
+                ).filter(btn => !btn.disabled);
                 const btnSubmit =
-                    form.querySelector('[data-testid="stFormSubmitButton"] button') ||
-                    form.querySelector('button[type="submit"]');
+                    botoesSubmit.length > 0
+                        ? botoesSubmit[botoesSubmit.length - 1]
+                        : form.querySelector('button[type="submit"]');
                 if (!btnSubmit || btnSubmit.disabled) return;
 
                 el.blur();
@@ -607,6 +611,10 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
 
     if "esqueci_senha_concluida" not in st.session_state:
         st.session_state["esqueci_senha_concluida"] = False
+
+    st.session_state.pop("esqueci_etapa", None)
+    st.session_state.pop("esqueci_login_alvo", None)
+    st.session_state.pop("esqueci_token_gerado", None)
 
     token_url = str(st.query_params.get("token", "")).strip()
     login_url = str(
@@ -638,111 +646,23 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
     if not supabase:
         return
 
-    login_resolvido_por_token = ""
-    if token_url:
-        st.session_state["esqueci_etapa"] = "redefinir"
-        if not login_url:
-            login_resolvido_por_token = _buscar_login_pendente_por_token(supabase, token_url)
-            if login_resolvido_por_token:
-                login_url = login_resolvido_por_token
-                st.session_state["esqueci_login_alvo"] = login_url
-    elif "esqueci_etapa" not in st.session_state:
-        st.session_state["esqueci_etapa"] = "solicitar"
+    if token_url and not login_url:
+        login_url = _buscar_login_pendente_por_token(supabase, token_url)
 
-    _, col_centro, _ = st.columns([1, 2, 1])
-
-    # --- ETAPA 1: SOLICITAR TOKEN USANDO LOGIN (E-MAIL, OAB OU CPF) ---
-    if st.session_state["esqueci_etapa"] == "solicitar":
-        with col_centro:
-            st.markdown(
-                "<p style='text-align: center;'>Informe seu <b>Login (e-mail, OAB ou CPF)</b> cadastrado para receber o token de liberação e cadastrar uma nova senha.</p>",
-                unsafe_allow_html=True,
-            )
-
-            with st.form("form_esqueci_solicitar", clear_on_submit=False):
-                st.markdown('<div class="saap-form-esqueci-marker" style="display:none;"></div>', unsafe_allow_html=True)
-                identificador_input = st.text_input(
-                    "Login (E-mail, OAB ou CPF) *",
-                    placeholder="Ex.: advogado@escritorio.com.br, BA12345 ou 000.000.000-00",
-                    autocomplete="username",
-                    key="esqueci_identificador",
-                )
-                btn_solicitar = st.form_submit_button(
-                    "Enviar Token por E-mail",
-                    width="stretch",
-                )
-
-            _ativar_enter_esqueci()
-
-            if st.button(
-                "Já tenho o token — Cadastrar nova senha",
-                key="btn_ir_etapa_redefinir",
-                width="stretch",
-            ):
-                st.session_state["esqueci_etapa"] = "redefinir"
-                st.rerun()
-
-            if not btn_solicitar:
-                return
-
-            identificador_bruto = (identificador_input or "").strip()
-            if not identificador_bruto:
-                st.warning("⚠️ Informe o Login (e-mail, OAB ou CPF) cadastrado.")
-                return
-
-            try:
-                ok, info_ou_erro, novo_token = _gerar_e_salvar_token_recuperacao(
-                    supabase, identificador_bruto
-                )
-                if not ok:
-                    if info_ou_erro.startswith("⚠️"):
-                        st.warning(info_ou_erro)
-                    else:
-                        st.error(info_ou_erro)
-                    return
-
-                st.session_state["esqueci_login_alvo"] = identificador_bruto
-                st.session_state["esqueci_token_gerado"] = novo_token
-                st.session_state["esqueci_etapa"] = "redefinir"
-                st.toast(f"Token enviado para {info_ou_erro}!", icon="📧")
-                st.rerun()
-
-            except Exception as exc:
-                print(f"[ERRO ESQUECI SOLICITAR SUPABASE] {exc}")
-                _registrar_evento_log(
-                    supabase,
-                    acao="ESQUECI_TOKEN_ENVIADO",
-                    identificador=identificador_bruto,
-                    resultado="FALHA",
-                    detalhe=f"Erro ao processar solicitação de token ({type(exc).__name__})",
-                )
-                st.error(
-                    "❌ Erro ao processar a solicitação. Tente novamente ou contate o administrador."
-                )
-        return
-
-    # --- ETAPA 2: ENVIAR/SALVAR TOKEN, VALIDAR E CADASTRAR NOVA SENHA ---
-    login_padrao = (
-        login_url
-        or str(st.session_state.get("esqueci_login_alvo") or "").strip()
-    )
-    token_padrao = (
-        token_url
-        or str(st.session_state.get("esqueci_token_gerado") or "").strip()
-    )
+    login_padrao = login_url if token_url else ""
+    token_padrao = token_url if token_url else ""
     bloquear_token = bool(token_url)
     bloquear_login = bool(token_url and login_padrao)
 
+    _, col_centro, _ = st.columns([1, 2, 1])
+
     with col_centro:
         st.markdown(
-            "<p style='text-align: center;'>Informe o <b>Login (e-mail, OAB ou CPF)</b>, envie/confirme o <b>token</b> e cadastre sua <b>nova senha</b>.</p>",
+            "<p style='text-align: center;'>Informe seu <b>Login (e-mail, OAB ou CPF)</b> e clique em "
+            "<b>Enviar Token por E-mail para Mudar Senha</b>. Os campos serão preenchidos automaticamente "
+            "somente ao acessar pelo link recebido no e-mail.</p>",
             unsafe_allow_html=True,
         )
-        if st.session_state.get("esqueci_token_gerado") and not token_url:
-            st.info(
-                "📧 Token gerado, **salvo no banco** e enviado por e-mail. "
-                "Verifique sua caixa de entrada (e Spam/Lixo eletrônico)."
-            )
 
         with st.form("form_esqueci_redefinir", clear_on_submit=False):
             st.markdown('<div class="saap-form-esqueci-marker" style="display:none;"></div>', unsafe_allow_html=True)
@@ -763,6 +683,7 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
             )
             btn_enviar_token_etapa2 = st.form_submit_button(
                 "Enviar Token por E-mail para Mudar Senha",
+                disabled=bloquear_token,
                 width="stretch",
             )
             nova_senha = st.text_input(
@@ -807,7 +728,7 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                 st.warning("⚠️ Informe o **Login (e-mail, OAB ou CPF)** para enviar o token.")
                 return
             try:
-                ok, info_ou_erro, novo_token = _gerar_e_salvar_token_recuperacao(
+                ok, info_ou_erro, _ = _gerar_e_salvar_token_recuperacao(
                     supabase, login_alvo
                 )
                 if not ok:
@@ -817,20 +738,20 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                         st.error(info_ou_erro)
                     return
 
-                st.session_state["esqueci_login_alvo"] = login_alvo
-                st.session_state["esqueci_token_gerado"] = novo_token
+                st.toast(f"Token enviado para {info_ou_erro}!", icon="📧")
                 st.success(
-                    f"✅ Token gerado, salvo no banco e enviado para **{info_ou_erro}**."
+                    f"✅ Token gerado, salvo no banco e enviado para **{info_ou_erro}**. "
+                    "Verifique sua caixa de entrada (e Spam/Lixo eletrônico) e clique no link "
+                    "recebido no e-mail para preencher os dados automaticamente."
                 )
-                st.rerun()
             except Exception as exc:
-                print(f"[ERRO ENVIAR TOKEN ETAPA 2] {exc}")
+                print(f"[ERRO ENVIAR TOKEN] {exc}")
                 _registrar_evento_log(
                     supabase,
                     acao="ESQUECI_TOKEN_ENVIADO",
                     identificador=login_alvo,
                     resultado="FALHA",
-                    detalhe=f"Erro ao gerar/enviar token na etapa 2 ({type(exc).__name__})",
+                    detalhe=f"Erro ao gerar/enviar token ({type(exc).__name__})",
                 )
                 st.error("❌ Erro ao gerar e enviar o token. Tente novamente.")
             return
@@ -952,9 +873,6 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
                 detalhe="Senha redefinida com sucesso via token de recuperação",
             )
 
-            st.session_state.pop("esqueci_login_alvo", None)
-            st.session_state.pop("esqueci_token_gerado", None)
-            st.session_state.pop("esqueci_etapa", None)
             st.session_state["esqueci_senha_concluida"] = True
             st.session_state["ultimo_token_redefinido"] = token_alvo
             st.query_params.clear()
