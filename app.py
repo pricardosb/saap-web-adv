@@ -93,6 +93,9 @@ if nav_raw:
             nav_alvo = nav_raw
             st.session_state["pagina"] = nav_alvo
             st.session_state["pagina_fechada"] = False
+            if nav_alvo != "menu":
+                st.session_state["footer_seguranca_aberto"] = False
+                st.session_state.pop("erro_senha_seguranca", None)
     else:
         st.session_state["pagina"] = "menu"
         st.query_params.clear()
@@ -566,8 +569,8 @@ else:
             )
 
 
-# --- RODAPÉ DA PÁGINA ---
-if not st.session_state.get("pagina_fechada") and st.session_state["pagina"] != "seguranca":
+# --- RODAPÉ DA PÁGINA (EXCLUSIVO DA TELA PRINCIPAL) ---
+if not st.session_state.get("pagina_fechada") and st.session_state["pagina"] == "menu":
     st.markdown("<div class='saap-footer-marker' style='margin-top: 3rem;'></div>", unsafe_allow_html=True)
     st.divider()
 
