@@ -5,7 +5,7 @@ import secrets
 import smtplib
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from email.utils import formataddr
+from email.utils import formataddr, formatdate, make_msgid
 from urllib.parse import quote
 import bcrypt
 import streamlit as st
@@ -60,6 +60,7 @@ except Exception:
 
 TABELA_ADVOGADOS = "advogados"
 ROTINA_LOG = "acesso_ESQUECI_ADV"
+VERSAO_ESQUECI_DEBUG = "v3-sem-autopreenchimento"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 STATUS_ATIVO = "ATIVO"
 APP_URL_PADRAO = "https://saap-web-advogado.streamlit.app"
@@ -261,10 +262,18 @@ def _montar_email_recuperacao(
 </body>
 </html>"""
 
+    dominio_msg_id = (
+        remetente.split("@")[-1].strip()
+        if "@" in remetente and remetente.split("@")[-1].strip()
+        else "gmail.com"
+    )
+
     msg = EmailMessage()
     msg["Subject"] = "SAAP WEB (Advogados) - Token para Redefinição de Senha"
     msg["From"] = formataddr(("SAAP - Agendamento Advocacia", remetente))
     msg["To"] = destinatario
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=dominio_msg_id)
     msg.set_content(corpo_texto)
     msg.add_alternative(corpo_html, subtype="html")
     return msg
@@ -299,7 +308,11 @@ def _enviar_email_recuperacao(
             server.starttls()
             server.ehlo()
             server.login(remetente, senha_app)
-            server.send_message(msg)
+            recusados = server.send_message(msg)
+        if recusados:
+            print(f"[ERRO SMTP ESQUECI RECUSADOS] destinatario={destinatario} recusados={recusados}")
+            return False, "O servidor de e-mail recusou o destinatário informado."
+        print(f"[INFO SMTP ESQUECI OK] {VERSAO_ESQUECI_DEBUG} | remetente={remetente} | destinatario={destinatario}")
         return True, ""
     except smtplib.SMTPAuthenticationError as exc:
         print(f"[ERRO SMTP AUTH ESQUECI] {exc}")
@@ -307,8 +320,11 @@ def _enviar_email_recuperacao(
             "Falha de autenticação no servidor de e-mail. Verifique se `GMAIL_APP_PASSWORD` "
             "é uma Senha de App válida (16 caracteres) com verificação em 2 etapas ativa."
         )
+    except smtplib.SMTPException as exc:
+        print(f"[ERRO SMTP ESQUECI] {type(exc).__name__}: {exc}")
+        return False, f"Erro SMTP ({type(exc).__name__}) ao enviar o e-mail."
     except Exception as exc:
-        print(f"[ERRO SMTP ESQUECI] {exc}")
+        print(f"[ERRO SMTP ESQUECI] {type(exc).__name__}: {exc}")
         return False, "Falha na comunicação com o servidor de e-mail."
 
 
@@ -447,7 +463,7 @@ def _gerar_e_salvar_token_recuperacao(
             oab=oab_adv,
             num_reg_alvo=num_reg_alvo,
             resultado="FALHA",
-            detalhe="Falha ao enviar e-mail com token de recuperação",
+            detalhe=f"Falha ao enviar e-mail com token de recuperação: {erro_email}",
         )
         return False, f"❌ Não foi possível enviar o e-mail com o token: {erro_email}", ""
 
@@ -467,7 +483,7 @@ def _gerar_e_salvar_token_recuperacao(
             oab=oab_adv,
             num_reg_alvo=num_reg_alvo,
             resultado="FALHA",
-            detalhe="E-mail enviado, mas não foi possível salvar o token de recuperação no banco",
+            detalhe="E-mail aceito pelo SMTP, mas não foi possível salvar o token de recuperação no banco",
         )
         return False, "❌ Não foi possível salvar o token de recuperação no banco de dados.", ""
 
@@ -483,7 +499,7 @@ def _gerar_e_salvar_token_recuperacao(
         info_ant={"status": status_atual, "token": None},
         info_atual={"status": STATUS_PENDENTE, "token": novo_token},
         resultado="SUCESSO",
-        detalhe="Token de recuperação gerado, enviado por e-mail e salvo no banco",
+        detalhe=f"Token aceito pelo SMTP para {email_destino} e salvo no banco ({VERSAO_ESQUECI_DEBUG})",
     )
 
     st.session_state.pop("usuario_logado", None)
@@ -724,6 +740,7 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
         token_alvo = (token_url if bloquear_token else token_digitado).strip()
 
         if btn_enviar_token_etapa2:
+            print(f"[INFO ESQUECI ADV] Clique em Enviar Token ({VERSAO_ESQUECI_DEBUG})")
             if not login_alvo:
                 st.warning("⚠️ Informe o **Login (e-mail, OAB ou CPF)** para enviar o token.")
                 return
@@ -740,12 +757,12 @@ def render_esqueci_senha(supabase_client: Client | None = None) -> None:
 
                 st.toast(f"Token enviado para {info_ou_erro}!", icon="📧")
                 st.success(
-                    f"✅ Token gerado, salvo no banco e enviado para **{info_ou_erro}**. "
-                    "Verifique sua caixa de entrada (e Spam/Lixo eletrônico) e clique no link "
-                    "recebido no e-mail para preencher os dados automaticamente."
+                    f"✅ Token gerado, salvo no banco e aceito pelo servidor de e-mail para **{info_ou_erro}**. "
+                    "Verifique sua Caixa de Entrada, Spam/Lixo Eletrônico, Promoções e (se for o mesmo Gmail remetente) Enviados. "
+                    "Clique no link recebido no e-mail para preencher os dados automaticamente."
                 )
             except Exception as exc:
-                print(f"[ERRO ENVIAR TOKEN] {exc}")
+                print(f"[ERRO ENVIAR TOKEN] {type(exc).__name__}: {exc}")
                 _registrar_evento_log(
                     supabase,
                     acao="ESQUECI_TOKEN_ENVIADO",
