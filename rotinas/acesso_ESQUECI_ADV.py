@@ -63,7 +63,7 @@ ROTINA_LOG = "acesso_ESQUECI_ADV"
 VERSAO_ESQUECI_DEBUG = "v3-sem-autopreenchimento"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 STATUS_ATIVO = "ATIVO"
-APP_URL_PADRAO = "https://saap-web-advogado.streamlit.app"
+APP_URL_PADRAO = "https://agendamentos-cpfs.streamlit.app"
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
 FUSO_BAHIA = timezone(timedelta(hours=-3))

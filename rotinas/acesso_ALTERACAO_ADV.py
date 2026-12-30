@@ -4,10 +4,10 @@ import importlib
 import re
 import secrets
 import smtplib
+import time
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr
-from urllib.parse import quote
 import streamlit as st
 from supabase import Client
 
@@ -65,10 +65,14 @@ UNIDADE_PADRAO = "CPFS"
 ROTINA_LOG = "acesso_ALTERACAO_ADV"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
 STATUS_ATIVO = "ATIVO"
-APP_URL_PADRAO = "https://saap-web-advogado.streamlit.app"
+APP_URL_PADRAO = "https://agendamentos-cpfs.streamlit.app"
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
 FUSO_BAHIA = timezone(timedelta(hours=-3))
+TOKEN_EMAIL_VALIDADE_SEGUNDOS = 300  # 5 minutos
+TOKEN_EMAIL_MAX_TENTATIVAS = 3
+CHAVE_PENDENTE_EMAIL = "alteracao_email_pendente"
+CHAVE_MSG_SUCESSO_EMAIL = "alteracao_email_sucesso_msg"
 
 
 def _registrar_evento_log(
@@ -120,6 +124,11 @@ def _formatar_telefone_exibicao(valor: str | None) -> str:
     return str(valor or "").strip()
 
 
+def _formatar_mm_ss(segundos: float) -> str:
+    s = max(0, int(segundos))
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
 def _gerar_token(nbytes: int = 4) -> str:
     """Gera token hexadecimal criptograficamente seguro (8 caracteres com nbytes=4)."""
     return secrets.token_hex(nbytes)
@@ -151,6 +160,7 @@ def _montar_email_atualizacao(
     oab: str,
     token: str,
     app_url: str = APP_URL_PADRAO,
+    expira_em_dt: datetime | None = None,
 ) -> EmailMessage:
     nome_limpo = normalizar_espacos(nome)
     oab_limpa = normalizar_espacos(oab)
@@ -159,9 +169,10 @@ def _montar_email_atualizacao(
     token_str = str(token)
     token_esc = html.escape(token_str)
 
-    token_url = quote(token_str, safe="")
-    link_confirmacao = f"{app_url}/?nav=confirmar_acesso&token={token_url}"
-    link_esc = html.escape(link_confirmacao, quote=True)
+    agora_ba = datetime.now(FUSO_BAHIA)
+    if expira_em_dt is None:
+        expira_em_dt = agora_ba + timedelta(seconds=TOKEN_EMAIL_VALIDADE_SEGUNDOS)
+    limite_str = expira_em_dt.astimezone(FUSO_BAHIA).strftime("%H:%M")
 
     bloco_oab_html = ""
     linha_oab_texto = ""
@@ -176,16 +187,17 @@ def _montar_email_atualizacao(
     corpo_texto = (
         "SAAP WEB - Sistema de Controle de Acesso (Advocacia)\n\n"
         f"Olá, Dr(a). {nome_limpo}{linha_oab_texto}!\n\n"
-        "Seu cadastro foi atualizado e, como houve alteração de e-mail, "
-        "seu status está temporariamente PENDENTE_CONFIRMACAO.\n\n"
-        "Siga os passos abaixo:\n\n"
-        "1. Copie o token (código de ativação) abaixo:\n"
+        "Recebemos uma solicitação de alteração de e-mail no seu cadastro.\n"
+        "ATENÇÃO: nenhuma alteração foi salva ainda.\n\n"
+        "Siga os passos abaixo para confirmar o novo e-mail:\n\n"
+        "1. Copie o token (código de confirmação) abaixo:\n"
         f"{token_str}\n\n"
-        "2. Clique no link abaixo para ir diretamente à página de ativação de cadastro "
-        "e informe o token copiado:\n"
-        f"{link_confirmacao}\n\n"
-        "3. Depois de confirmado o cadastro ativo, o sistema estará liberado para uso.\n\n"
-        "Se você não solicitou esta alteração, contate imediatamente o administrador."
+        "2. Volte à tela de Atualização Cadastral do SAAP WEB (ainda aberta) "
+        "e digite o token no campo de confirmação.\n\n"
+        f"Validade: este token expira em 5 minutos (até às {limite_str}, horário da Bahia).\n"
+        f"Limite de tentativas: {TOKEN_EMAIL_MAX_TENTATIVAS} tentativas incorretas "
+        "ou expiração do prazo encerram a sessão sem salvar alterações.\n\n"
+        "Se você não solicitou esta alteração, desconsidere este e-mail."
     )
 
     corpo_html = f"""<!DOCTYPE html>
@@ -200,16 +212,15 @@ def _montar_email_atualizacao(
 
         <p style="font-size: 16px; color: #333333;">Olá, <strong>Dr(a). {nome_esc}</strong>!</p>
         <p style="font-size: 15px; color: #555555;">
-            Seu cadastro foi atualizado. Como houve alteração no seu e-mail, seu acesso está
-            temporariamente <strong>pendente de confirmação</strong>.
+            Recebemos uma solicitação de <strong>alteração de e-mail</strong> no seu cadastro.
+            <strong>Nenhuma alteração foi salva ainda.</strong>
         </p>
 
         {bloco_oab_html}
 
         <p style="font-size: 15px; color: #555555;">
-            Para confirmar seu novo e-mail e reativar seu acesso, é necessário
-            <strong>copiar o token (código de ativação)</strong> abaixo e
-            <strong>clicar no link/botão que direciona diretamente para a página de ativação de cadastro</strong>.
+            Para concluir a atualização, <strong>copie o token abaixo</strong> e digite-o no
+            campo de confirmação aberto na tela de <strong>Atualização Cadastral</strong>:
         </p>
 
         <div style="text-align: center; margin: 22px 0;">
@@ -219,30 +230,23 @@ def _montar_email_atualizacao(
             </p>
         </div>
 
-        <div style="text-align: center; margin-bottom: 16px;">
-            <a href="{link_esc}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #002B7F; color: #ffffff; text-decoration: none; padding: 12px 24px; font-size: 15px; font-weight: bold; border-radius: 6px;">
-                Ativar Cadastro Agora
-            </a>
-        </div>
-        <p style="font-size: 13px; color: #555555; text-align: center; word-break: break-all; margin: 0 0 20px 0;">
-            Ou clique/copie o link direto para a página de ativação de cadastro:<br>
-            <a href="{link_esc}" target="_blank" rel="noopener noreferrer" style="color: #002B7F; text-decoration: underline;">{link_esc}</a>
-        </p>
-
-        <div style="background-color: #eef7ee; border-left: 4px solid #2e7d32; padding: 12px 15px; margin: 20px 0; font-size: 14px; color: #1b5e20;">
-            <strong>Importante:</strong> depois de confirmado o cadastro ativo, o sistema estará liberado para uso.
+        <div style="background-color: #fff8e1; border-left: 4px solid #f59e0b; padding: 12px 15px; margin: 20px 0; font-size: 14px; color: #78350f;">
+            <strong>Validade:</strong> este token é válido por <strong>5 minutos</strong>
+            (até às <strong>{limite_str}</strong>, horário da Bahia). Após o prazo ou após
+            <strong>{TOKEN_EMAIL_MAX_TENTATIVAS} tentativas incorretas</strong>, a sessão será encerrada
+            sem salvar nenhuma alteração.
         </div>
 
         <p style="font-size: 12px; color: #777777; text-align: center; margin-bottom: 0;">
-            Enviado em {datetime.now(FUSO_BAHIA).strftime('%d/%m/%Y às %H:%M')} (horário da Bahia).
-            Se você não solicitou esta alteração, contate o administrador.
+            Enviado em {agora_ba.strftime('%d/%m/%Y às %H:%M')} (horário da Bahia).
+            Se você não solicitou esta alteração, desconsidere esta mensagem.
         </p>
     </div>
 </body>
 </html>"""
 
     msg = EmailMessage()
-    msg["Subject"] = "SAAP WEB (Advogados) - Confirmação de Alteração de E-mail"
+    msg["Subject"] = "SAAP WEB (Advogados) - Token para Confirmação de Novo E-mail (válido por 5 min)"
     msg["From"] = formataddr(("SAAP - Agendamento Advocacia", remetente))
     msg["To"] = destinatario
     msg.set_content(corpo_texto)
@@ -255,6 +259,7 @@ def _enviar_email_atualizacao(
     nome: str,
     oab: str,
     token: str,
+    expira_em_dt: datetime | None = None,
 ) -> tuple[bool, str]:
     if not validar_email(destinatario):
         return False, "Endereço de e-mail de destino inválido."
@@ -271,6 +276,7 @@ def _enviar_email_atualizacao(
         oab=oab,
         token=token,
         app_url=app_url,
+        expira_em_dt=expira_em_dt,
     )
 
     try:
@@ -290,6 +296,47 @@ def _enviar_email_atualizacao(
     except Exception as exc:
         print(f"[ERRO SMTP ALTERACAO] {exc}")
         return False, "Falha na comunicação com o servidor de e-mail."
+
+
+def _encerrar_sessao_e_voltar_menu(mensagem_toast: str, icone: str = "⚠️") -> None:
+    st.session_state.pop(CHAVE_PENDENTE_EMAIL, None)
+    st.session_state.pop(CHAVE_MSG_SUCESSO_EMAIL, None)
+    st.session_state.pop("usuario_logado", None)
+    st.session_state.pop("ultimo_agendamento", None)
+    st.session_state.pop("agenda_data_exibida", None)
+    st.session_state.pop("login_tentativas_falhas", None)
+    st.session_state.pop("login_bloqueio_expira", None)
+    st.session_state.pop("etapa_cpf_exclusao", None)
+    st.session_state["pagina"] = "menu"
+    st.query_params.clear()
+    st.toast(mensagem_toast, icon=icone)
+    st.rerun()
+
+
+def _verificar_email_duplicado(
+    supabase: Client,
+    novo_email: str,
+    campo_id: str,
+    valor_id: object,
+) -> bool:
+    try:
+        res = (
+            supabase.table(TABELA_ADVOGADOS)
+            .select("num_reg, email")
+            .eq("email", novo_email)
+            .limit(5)
+            .execute()
+        )
+        for row in (res.data or []):
+            if campo_id == "num_reg":
+                if str(row.get("num_reg")) != str(valor_id):
+                    return True
+            else:
+                return True
+        return False
+    except Exception as exc:
+        print(f"[AVISO VERIFICACAO EMAIL DUPLICADO] {exc}")
+        return False
 
 
 def _carregar_modulo_login():
@@ -501,10 +548,373 @@ def _ativar_enter_proximo_campo() -> None:
     )
 
 
+def _ativar_contador_token_email(restante_segundos: float) -> None:
+    restante_ms = max(0, int(restante_segundos * 1000))
+    st.iframe(
+        f"""
+        <script>
+        (function() {{
+            try {{
+                if (window.frameElement) {{
+                    window.frameElement.style.display = "none";
+                    const cont = window.frameElement.closest('[data-testid="stElementContainer"]');
+                    if (cont && !cont.querySelector("input, button")) {{
+                        cont.style.display = "none";
+                    }}
+                }}
+            }} catch (e) {{}}
+
+            const doc = window.parent.document;
+            if (doc._saapEmailTimerId) {{
+                clearInterval(doc._saapEmailTimerId);
+                doc._saapEmailTimerId = null;
+            }}
+
+            const inicio = Date.now();
+            const deadline = inicio + {restante_ms} + 250;
+            let vistoElemento = false;
+            let disparouExpiracao = false;
+
+            function formatarTempo(seg) {{
+                const s = Math.max(0, Math.floor(seg));
+                const min = String(Math.floor(s / 60)).padStart(2, "0");
+                const sec = String(s % 60).padStart(2, "0");
+                return min + ":" + sec;
+            }}
+
+            function limparTimer() {{
+                if (doc._saapEmailTimerId) {{
+                    clearInterval(doc._saapEmailTimerId);
+                    doc._saapEmailTimerId = null;
+                }}
+            }}
+
+            function acionarExpiracao() {{
+                if (disparouExpiracao) return;
+                disparouExpiracao = true;
+                limparTimer();
+                const marcador = doc.querySelector('.saap-form-token-email-marker');
+                if (!marcador) return;
+                const form = marcador.closest('[data-testid="stForm"]');
+                const btn = form ? form.querySelector('[data-testid="stFormSubmitButton"] button') : null;
+                if (btn) {{
+                    btn.disabled = false;
+                    btn.click();
+                }}
+            }}
+
+            function atualizar() {{
+                const el = doc.getElementById("saap-countdown-email");
+                if (el) {{
+                    vistoElemento = true;
+                }} else if (vistoElemento || Date.now() - inicio > 5000) {{
+                    limparTimer();
+                    return;
+                }}
+
+                const restanteSeg = Math.ceil((deadline - Date.now()) / 1000);
+                if (el) {{
+                    el.textContent = restanteSeg <= 0
+                        ? "00:00 (expirado — encerrando sessão...)"
+                        : formatarTempo(restanteSeg);
+                }}
+                if (restanteSeg <= 0) {{
+                    acionarExpiracao();
+                }}
+            }}
+
+            atualizar();
+            doc._saapEmailTimerId = setInterval(atualizar, 500);
+        }})();
+        </script>
+        """,
+        height=1,
+        width=1,
+    )
+
+
+def _render_confirmacao_token_email(
+    supabase: Client,
+    usuario_logado: dict,
+    dados_usuario: dict,
+    pendente: dict,
+) -> None:
+    agora = time.time()
+    expira_em = float(pendente.get("expira_em", 0))
+    email_novo = str(pendente.get("email_novo") or "").strip().lower()
+    email_antigo = str(pendente.get("email_antigo") or "").strip().lower()
+    nome_novo = str(pendente.get("nome_novo") or "").strip()
+    oab_nova = str(pendente.get("oab_nova") or "").strip()
+    cpf_atual = str(pendente.get("cpf_atual") or "").strip()
+    num_reg_alvo = pendente.get("num_reg")
+
+    if agora >= expira_em:
+        _registrar_evento_log(
+            supabase,
+            acao="ALTERACAO_EMAIL_TOKEN_EXPIRADO",
+            nome=nome_novo,
+            cpf=cpf_atual,
+            email=email_novo,
+            oab=oab_nova,
+            num_reg_alvo=num_reg_alvo,
+            resultado="FALHA",
+            detalhe="Tempo de 5 minutos expirado; nenhuma alteração salva e sessão encerrada",
+        )
+        _encerrar_sessao_e_voltar_menu(
+            "Tempo de 5 minutos expirado para confirmar o token. Sessão encerrada e nenhuma alteração foi salva.",
+            icone="⏰",
+        )
+        return
+
+    restante = max(0.0, expira_em - agora)
+    tentativas_erradas = int(pendente.get("tentativas_erradas", 0))
+    tentativas_restantes = max(0, TOKEN_EMAIL_MAX_TENTATIVAS - tentativas_erradas)
+
+    st.markdown(
+        "<h2 style='text-align: center; color: #002B7F;'>🔐 Confirmação de Alteração de E-mail</h2>",
+        unsafe_allow_html=True,
+    )
+    _exibir_advogado_autenticado(dados_usuario)
+
+    _, col_centro, _ = st.columns([1, 2, 1])
+    with col_centro:
+        st.info(
+            f"📧 **Nenhuma alteração foi salva ainda.**\n\n"
+            f"Enviamos um token de confirmação para o novo e-mail **{email_novo}** "
+            f"(substituindo `{email_antigo}`). Digite-o abaixo para concluir a alteração."
+        )
+
+        st.markdown(
+            f"""
+            <div style="text-align: center; background-color: #fff8e1; border: 1px solid #f59e0b;
+                        border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; color: #78350f;">
+                ⏳ Tempo restante: <strong id="saap-countdown-email">{_formatar_mm_ss(restante)}</strong>
+                 |  Tentativas restantes: <strong>{tentativas_restantes} de {TOKEN_EMAIL_MAX_TENTATIVAS}</strong>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        ultimo_erro = pendente.get("ultimo_erro")
+        if ultimo_erro:
+            st.error(ultimo_erro)
+
+        with st.form("form_confirmar_token_email", clear_on_submit=False):
+            st.markdown(
+                '<div class="saap-form-token-email-marker" style="display:none;"></div>',
+                unsafe_allow_html=True,
+            )
+            token_digitado = st.text_input(
+                "Token enviado para o novo e-mail *",
+                placeholder="Digite ou cole o código recebido (8 caracteres)",
+                max_chars=32,
+                autocomplete="off",
+                key=f"input_token_email_{pendente.get('id_fluxo', 'padrao')}",
+            )
+            btn_confirmar = st.form_submit_button(
+                "Confirmar Token e Salvar Alterações",
+                width="stretch",
+            )
+
+        btn_cancelar = st.button(
+            "Cancelar Alteração",
+            key="btn_cancelar_alteracao_email",
+            width="stretch",
+        )
+
+        st.caption(
+            "Verifique também a caixa de Spam ou Lixo eletrônico. "
+            "Se o token for digitado errado 3 vezes ou o tempo de 5 minutos expirar, "
+            "a sessão será encerrada e nenhuma alteração será salva."
+        )
+
+    _ativar_contador_token_email(restante)
+
+    if btn_cancelar:
+        _registrar_evento_log(
+            supabase,
+            acao="ALTERACAO_EMAIL_CANCELADA",
+            nome=nome_novo,
+            cpf=cpf_atual,
+            email=email_novo,
+            oab=oab_nova,
+            num_reg_alvo=num_reg_alvo,
+            resultado="CANCELADO",
+            detalhe="Alteração de e-mail cancelada pelo usuário antes da confirmação do token",
+        )
+        st.session_state.pop(CHAVE_PENDENTE_EMAIL, None)
+        st.toast("Alteração de e-mail cancelada. Nenhum dado foi modificado.", icon="ℹ️")
+        st.rerun()
+        return
+
+    if not btn_confirmar:
+        return
+
+    if time.time() >= expira_em:
+        _registrar_evento_log(
+            supabase,
+            acao="ALTERACAO_EMAIL_TOKEN_EXPIRADO",
+            nome=nome_novo,
+            cpf=cpf_atual,
+            email=email_novo,
+            oab=oab_nova,
+            num_reg_alvo=num_reg_alvo,
+            resultado="FALHA",
+            detalhe="Tempo de 5 minutos expirado no envio do token; nenhuma alteração salva e sessão encerrada",
+        )
+        _encerrar_sessao_e_voltar_menu(
+            "Tempo de 5 minutos expirado para confirmar o token. Sessão encerrada e nenhuma alteração foi salva.",
+            icone="⏰",
+        )
+        return
+
+    token_limpo = (token_digitado or "").strip().lower()
+    if not token_limpo:
+        st.warning("⚠️ Informe o token enviado para o novo e-mail.")
+        return
+
+    token_esperado = str(pendente.get("token") or "").strip().lower()
+    if not token_esperado or not secrets.compare_digest(token_limpo, token_esperado):
+        novas_tentativas = tentativas_erradas + 1
+        pendente["tentativas_erradas"] = novas_tentativas
+        if novas_tentativas >= TOKEN_EMAIL_MAX_TENTATIVAS:
+            _registrar_evento_log(
+                supabase,
+                acao="ALTERACAO_EMAIL_TOKEN_BLOQUEADO",
+                nome=nome_novo,
+                cpf=cpf_atual,
+                email=email_novo,
+                oab=oab_nova,
+                num_reg_alvo=num_reg_alvo,
+                resultado="BLOQUEADO",
+                detalhe=f"Token incorreto {novas_tentativas} vezes; nenhuma alteração salva e sessão encerrada",
+            )
+            _encerrar_sessao_e_voltar_menu(
+                "Token incorreto 3 vezes. Sessão encerrada e nenhuma alteração foi salva.",
+                icone="🔒",
+            )
+            return
+
+        restam = TOKEN_EMAIL_MAX_TENTATIVAS - novas_tentativas
+        pendente["ultimo_erro"] = (
+            f"❌ Token inválido (tentativa {novas_tentativas} de {TOKEN_EMAIL_MAX_TENTATIVAS}). "
+            f"Resta(m) **{restam}** tentativa(s) antes do encerramento da sessão."
+        )
+        st.session_state[CHAVE_PENDENTE_EMAIL] = pendente
+        _registrar_evento_log(
+            supabase,
+            acao="ALTERACAO_EMAIL_TOKEN_INVALIDO",
+            nome=nome_novo,
+            cpf=cpf_atual,
+            email=email_novo,
+            oab=oab_nova,
+            num_reg_alvo=num_reg_alvo,
+            resultado="FALHA",
+            detalhe=f"Token incorreto na tentativa {novas_tentativas}/{TOKEN_EMAIL_MAX_TENTATIVAS}",
+        )
+        st.rerun()
+        return
+
+    dados_para_salvar = dict(pendente["dados_atualizados"])
+    if pendente.get("tem_token"):
+        dados_para_salvar["token"] = None
+    if pendente.get("tem_status"):
+        dados_para_salvar["status"] = str(
+            pendente["dados_antigos"].get("status") or STATUS_ATIVO
+        ).strip().upper()
+
+    atualizado_ok = False
+    try:
+        supabase.table(TABELA_ADVOGADOS).update(dados_para_salvar).eq(
+            pendente["campo_id"], pendente["valor_id"]
+        ).execute()
+
+        if callable(registrar_log_comparativo):
+            try:
+                dados_log = {k: v for k, v in dados_para_salvar.items() if k != "token"}
+                registrar_log_comparativo(
+                    supabase_client=supabase,
+                    cpf=cpf_atual,
+                    nome=nome_novo,
+                    unidade=UNIDADE_PADRAO,
+                    acao="ATUALIZACAO_CADASTRAL_ADV",
+                    dados_antigos=pendente["dados_antigos"],
+                    dados_novos=dados_log,
+                    senha_alterada=False,
+                    rotina=ROTINA_LOG,
+                    tabela_afetada=TABELA_ADVOGADOS,
+                    num_reg_alvo=num_reg_alvo,
+                    resultado="SUCESSO",
+                    detalhe="Novo e-mail validado por token (5 min) e dados cadastrais atualizados",
+                )
+            except Exception as exc_log:
+                print(f"[AVISO LOG ALTERACAO ADV] {exc_log}")
+
+        usuario_sessao = {
+            k: v
+            for k, v in usuario_logado.items()
+            if k != "senha"
+        }
+        if num_reg_alvo is not None:
+            usuario_sessao["num_reg"] = num_reg_alvo
+        usuario_sessao["nome"] = nome_novo
+        usuario_sessao["email"] = email_novo
+        if pendente.get("tem_oab"):
+            usuario_sessao["oab"] = oab_nova
+        usuario_sessao["status"] = str(
+            pendente["dados_antigos"].get("status") or STATUS_ATIVO
+        ).strip().upper()
+
+        st.session_state["usuario_logado"] = usuario_sessao
+        st.session_state.pop(CHAVE_PENDENTE_EMAIL, None)
+        st.session_state[CHAVE_MSG_SUCESSO_EMAIL] = (
+            f"✅ E-mail **{email_novo}** confirmado e dados atualizados com sucesso!"
+        )
+        atualizado_ok = True
+    except Exception as exc:
+        msg_erro = str(exc)
+        if "23505" in msg_erro or "duplicate key" in msg_erro.lower():
+            st.session_state.pop(CHAVE_PENDENTE_EMAIL, None)
+            _registrar_evento_log(
+                supabase,
+                acao="ATUALIZACAO_CADASTRAL_ADV",
+                nome=nome_novo,
+                cpf=cpf_atual,
+                email=email_novo,
+                oab=oab_nova,
+                num_reg_alvo=num_reg_alvo,
+                resultado="BLOQUEADO",
+                detalhe="Conflito de unicidade (23505) ao salvar após confirmação de token",
+            )
+            st.warning(
+                "⚠️ Já existe um cadastro registrado com um dos dados únicos informados "
+                "(verifique CPF, OAB ou e-mail)."
+            )
+            return
+        print(f"[ERRO SUPABASE ALTERACAO UPDATE EMAIL] {exc}")
+        _registrar_evento_log(
+            supabase,
+            acao="ATUALIZACAO_CADASTRAL_ADV",
+            nome=nome_novo,
+            cpf=cpf_atual,
+            email=email_novo,
+            oab=oab_nova,
+            num_reg_alvo=num_reg_alvo,
+            resultado="FALHA",
+            detalhe=f"Erro ao atualizar dados no banco após token ({type(exc).__name__})",
+        )
+        st.error("❌ Erro ao atualizar os dados no banco. Tente novamente ou contate o administrador.")
+
+    if atualizado_ok:
+        st.toast("E-mail confirmado e alterações salvas com sucesso!", icon="✅")
+        st.rerun()
+
+
 def render_atualizar_cadastro(supabase_client: Client | None = None) -> None:
     usuario_logado = _obter_usuario_logado_ativo()
 
     if not usuario_logado:
+        st.session_state.pop(CHAVE_PENDENTE_EMAIL, None)
         modulo_login, erro_login = _carregar_modulo_login()
         fn_login = getattr(modulo_login, "render_tela_login", None) if modulo_login else None
         if callable(fn_login):
@@ -528,8 +938,25 @@ def render_atualizar_cadastro(supabase_client: Client | None = None) -> None:
         return
 
     if not dados_usuario or not campo_id or valor_id is None:
+        st.session_state.pop(CHAVE_PENDENTE_EMAIL, None)
         st.error("❌ Cadastro não encontrado na base de dados.")
         return
+
+    pendente = st.session_state.get(CHAVE_PENDENTE_EMAIL)
+    if isinstance(pendente, dict):
+        if (
+            pendente.get("campo_id") != campo_id
+            or str(pendente.get("valor_id")) != str(valor_id)
+        ):
+            st.session_state.pop(CHAVE_PENDENTE_EMAIL, None)
+        else:
+            _render_confirmacao_token_email(
+                supabase=supabase,
+                usuario_logado=usuario_logado,
+                dados_usuario=dados_usuario,
+                pendente=pendente,
+            )
+            return
 
     st.markdown(
         """
@@ -572,6 +999,9 @@ def render_atualizar_cadastro(supabase_client: Client | None = None) -> None:
         unsafe_allow_html=True,
     )
     _exibir_advogado_autenticado(dados_usuario)
+    msg_sucesso_email = st.session_state.pop(CHAVE_MSG_SUCESSO_EMAIL, None)
+    if msg_sucesso_email:
+        st.success(msg_sucesso_email)
     st.markdown(
         "<p style='text-align: center;'>Atualize seus dados profissionais e de contato conforme necessário.</p>",
         unsafe_allow_html=True,
@@ -708,17 +1138,35 @@ def render_atualizar_cadastro(supabase_client: Client | None = None) -> None:
         dados_atualizados["telefone"] = telefone_limpo
 
     if email_alterado:
+        if _verificar_email_duplicado(supabase, novo_email_limpo, campo_id, valor_id):
+            _registrar_evento_log(
+                supabase,
+                acao="ALTERACAO_EMAIL_DUPLICADO",
+                nome=novo_nome_limpo,
+                cpf=cpf_atual,
+                email=novo_email_limpo,
+                oab=oab_padrao if tem_oab else oab_atual,
+                num_reg_alvo=dados_usuario.get("num_reg"),
+                resultado="BLOQUEADO",
+                detalhe="Novo e-mail já pertence a outro cadastro; token não enviado",
+            )
+            st.warning(
+                "⚠️ Já existe um cadastro registrado com o novo e-mail informado. "
+                "Nenhuma alteração foi salva."
+            )
+            return
+
         novo_token = _gerar_token()
-        if tem_token:
-            dados_atualizados["token"] = novo_token
-        if tem_status:
-            dados_atualizados["status"] = STATUS_PENDENTE
+        agora_ts = time.time()
+        expira_em_ts = agora_ts + TOKEN_EMAIL_VALIDADE_SEGUNDOS
+        expira_em_dt = datetime.fromtimestamp(expira_em_ts, tz=FUSO_BAHIA)
 
         enviado_ok, erro_email = _enviar_email_atualizacao(
             destinatario=novo_email_limpo,
             nome=novo_nome_limpo,
             oab=oab_padrao if tem_oab else oab_atual,
             token=novo_token,
+            expira_em_dt=expira_em_dt,
         )
         if not enviado_ok:
             _registrar_evento_log(
@@ -738,16 +1186,49 @@ def render_atualizar_cadastro(supabase_client: Client | None = None) -> None:
             )
             return
 
+        st.session_state[CHAVE_PENDENTE_EMAIL] = {
+            "id_fluxo": secrets.token_hex(4),
+            "campo_id": campo_id,
+            "valor_id": valor_id,
+            "num_reg": dados_usuario.get("num_reg"),
+            "cpf_atual": cpf_atual,
+            "nome_novo": novo_nome_limpo,
+            "oab_nova": oab_padrao if tem_oab else oab_atual,
+            "email_antigo": email_atual,
+            "email_novo": novo_email_limpo,
+            "dados_antigos": {k: v for k, v in dados_usuario.items() if k != "senha"},
+            "dados_atualizados": dados_atualizados,
+            "tem_oab": tem_oab,
+            "tem_token": tem_token,
+            "tem_status": tem_status,
+            "token": novo_token,
+            "expira_em": expira_em_ts,
+            "tentativas_erradas": 0,
+            "ultimo_erro": None,
+        }
+        _registrar_evento_log(
+            supabase,
+            acao="ALTERACAO_EMAIL_TOKEN_ENVIADO",
+            nome=novo_nome_limpo,
+            cpf=cpf_atual,
+            email=novo_email_limpo,
+            oab=oab_padrao if tem_oab else oab_atual,
+            num_reg_alvo=dados_usuario.get("num_reg"),
+            resultado="SUCESSO",
+            detalhe="Token (validade 5 min) enviado ao novo e-mail; alteração aguardando confirmação",
+        )
+        st.toast(
+            f"Token enviado para {novo_email_limpo}. Você tem 5 minutos para confirmar.",
+            icon="📧",
+        )
+        st.rerun()
+        return
+
     try:
         supabase.table(TABELA_ADVOGADOS).update(dados_atualizados).eq(campo_id, valor_id).execute()
 
         if callable(registrar_log_comparativo):
             try:
-                detalhe_log = (
-                    "E-mail alterado; novo token enviado e status PENDENTE_CONFIRMACAO"
-                    if email_alterado
-                    else "Dados cadastrais atualizados"
-                )
                 registrar_log_comparativo(
                     supabase_client=supabase,
                     cpf=cpf_atual,
@@ -761,40 +1242,25 @@ def render_atualizar_cadastro(supabase_client: Client | None = None) -> None:
                     tabela_afetada=TABELA_ADVOGADOS,
                     num_reg_alvo=dados_usuario.get("num_reg"),
                     resultado="SUCESSO",
-                    detalhe=detalhe_log,
+                    detalhe="Dados cadastrais atualizados",
                 )
             except Exception as exc_log:
                 print(f"[AVISO LOG ALTERACAO ADV] {exc_log}")
 
-        if email_alterado:
-            st.session_state.pop("usuario_logado", None)
-            st.session_state.pop("ultimo_agendamento", None)
-            st.session_state.pop("agenda_data_exibida", None)
-            st.session_state.pop("login_tentativas_falhas", None)
-            st.session_state.pop("login_bloqueio_expira", None)
-            st.session_state.pop("etapa_cpf_exclusao", None)
-            st.session_state["pagina"] = "menu"
-            st.query_params.clear()
-            st.toast(
-                "E-mail alterado! Confirme o token enviado para o novo endereço antes de entrar novamente.",
-                icon="📧",
-            )
-            st.rerun()
-        else:
-            usuario_sessao = {
-                k: v
-                for k, v in usuario_logado.items()
-                if k != "senha"
-            }
-            if dados_usuario.get("num_reg") is not None:
-                usuario_sessao["num_reg"] = dados_usuario.get("num_reg")
-            usuario_sessao["nome"] = novo_nome_limpo
-            usuario_sessao["email"] = novo_email_limpo
-            if tem_oab:
-                usuario_sessao["oab"] = oab_padrao
-            usuario_sessao["status"] = str(dados_usuario.get("status") or STATUS_ATIVO).strip().upper()
-            st.session_state["usuario_logado"] = usuario_sessao
-            st.success("✅ Dados atualizados com sucesso!")
+        usuario_sessao = {
+            k: v
+            for k, v in usuario_logado.items()
+            if k != "senha"
+        }
+        if dados_usuario.get("num_reg") is not None:
+            usuario_sessao["num_reg"] = dados_usuario.get("num_reg")
+        usuario_sessao["nome"] = novo_nome_limpo
+        usuario_sessao["email"] = novo_email_limpo
+        if tem_oab:
+            usuario_sessao["oab"] = oab_padrao
+        usuario_sessao["status"] = str(dados_usuario.get("status") or STATUS_ATIVO).strip().upper()
+        st.session_state["usuario_logado"] = usuario_sessao
+        st.success("✅ Dados atualizados com sucesso!")
     except Exception as exc:
         msg_erro = str(exc)
         if "23505" in msg_erro or "duplicate key" in msg_erro.lower():

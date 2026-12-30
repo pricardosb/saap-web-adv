@@ -45,7 +45,7 @@ except Exception:
 TABELA_ADVOGADOS = "advogados"
 ROTINA_LOG = "acesso_CADASTRO_ADV"
 STATUS_PENDENTE = "PENDENTE_CONFIRMACAO"
-APP_URL_PADRAO = "https://saap-web-advogado.streamlit.app"
+APP_URL_PADRAO = "https://agendamentos-cpfs.streamlit.app"
 
 
 def _registrar_evento_log(
